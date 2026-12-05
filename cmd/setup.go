@@ -12,8 +12,8 @@ import (
 func newSetupCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "setup",
-		Short: "Download and set up the local backend runtime",
-		Long:  "Download and initialize the local Python runtime and dependencies in advance so yt-tracks launches instantly.",
+		Short: "Extract and verify the local backend runtime",
+		Long:  "Extract and verify the embedded local backend runtime in advance so yt-tracks launches instantly.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := context.WithTimeout(cmd.Context(), 10*time.Minute)
 			defer cancel()

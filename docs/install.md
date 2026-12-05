@@ -7,7 +7,7 @@ Before building `yt-tracks` from source, ensure you have the following installed
 - **[Go](https://go.dev/dl/)** (v1.26 or higher)
 - **[uv](https://docs.astral.sh/uv/)** (Python package manager, for building the backend)
 - **[buf](https://buf.build/)** (protobuf code generation, for building the backend)
-- **`curl`**, **`tar`**, and **`unzip`** (required by `make backend` to download and extract embedded `uv` binaries across platforms)
+- **C compiler** (`gcc`/`clang`/`MSVC`) and **`patchelf`** (Linux, required by Nuitka to compile the standalone Python backend)
 
 - **System Dependencies**:
   - **[yt-dlp](https://github.com/yt-dlp/yt-dlp)**: Required for extracting and fetching YouTube Music audio stream URLs
@@ -15,12 +15,11 @@ Before building `yt-tracks` from source, ensure you have the following installed
 
 ## Backend
 
-yt-tracks embeds its YouTube Music Connect RPC backend wheel (`yt-tracks-backend`)
-and the official [uv](https://docs.astral.sh/uv/) binary inside the Go binary via
-`//go:embed`. The backend runs on `127.0.0.1` only and requires no
-user-installed Python — on first launch it downloads a CPython runtime and
-installs the backend dependencies into your cache directory (one-time network
-required).
+yt-tracks compiles its YouTube Music Connect RPC backend (`yt-tracks-backend`) with
+Nuitka (`--standalone`), compresses it with Zstandard (`backend.tar.zst`), and embeds
+it inside the Go binary via `//go:embed`. The backend runs on `127.0.0.1` only and
+requires no user-installed Python or first-run network downloads — on first launch it
+extracts the self-contained runtime once into your cache directory.
 
 ## Installation Steps
 
@@ -33,16 +32,15 @@ cd yt-tracks
 
 ### 2. Build the Python Backend
 
-Build the Python wheel and fetch the `uv` binaries to embed into the Go binary:
+Compile the Python backend with Nuitka (`--standalone`) and archive it as `backend.tar.zst` for embedding:
 
 ```bash
 make backend
 ```
 
-This generates the Python protobuf stubs, builds `yt_tracks-*.whl` into
-`internal/backend/binaries/wheel/`, and downloads platform-specific `uv`
-binaries into `internal/backend/binaries/<goos>_<goarch>/` for Go's static
-`//go:embed` files.
+This generates the Python protobuf stubs, compiles `grpc_server` into a standalone native
+bundle with Nuitka, and archives it to `internal/backend/binaries/<goos>_<goarch>/backend.tar.zst`
+for Go's static `//go:embed` files.
 
 ### 3. Build the Go Application
 
@@ -75,7 +73,7 @@ Or run the built binary directly:
 ./yt-tracks
 ```
 
-Optionally, pre-download and initialize the local Python backend runtime with live progress before launching the TUI:
+Optionally, extract and verify the local backend runtime before launching the TUI:
 
 ```bash
 ./yt-tracks setup
@@ -96,6 +94,5 @@ yt-tracks extract-cookies
 If you encounter issues during installation or build:
 - Ensure `yt-dlp` and `ffmpeg` are in your system `PATH`.
 - Check application logs via `yt-tracks log`.
-- For local backend first-run failures, ensure network access is available
-  (`uv` downloads CPython and Python dependencies on first launch; run `yt-tracks setup` to see live progress).
+- For local backend startup failures, run `yt-tracks setup` to verify extraction and inspect backend startup logs.
 - Open an issue on [GitHub Issues](https://github.com/Kumneger0/yt-tracks/issues).

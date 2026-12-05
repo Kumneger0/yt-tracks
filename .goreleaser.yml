@@ -68,7 +68,6 @@ nfpms:
     description: "Terminal YouTube Music client"
     license: MIT
     formats:
-      - apk
       - deb
       - rpm
     bindir: /usr/bin

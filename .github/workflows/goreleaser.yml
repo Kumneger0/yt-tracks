@@ -10,8 +10,54 @@ permissions:
   contents: read
 
 jobs:
+  build-backends:
+    name: Build Nuitka Backend (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux_amd64
+            os: ubuntu-22.04
+          - platform: darwin_arm64
+            os: macos-15
+          - platform: windows_amd64
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up uv and Python 3.13
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          python-version: '3.13'
+          enable-cache: true
+
+      - name: Install Linux Nuitka dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y patchelf ccache
+
+      - name: Install buf Proto Compiler
+        run: npm install -g @bufbuild/buf
+
+      - name: Sync Python dependencies
+        run: uv sync
+
+      - name: Build Nuitka standalone backend archive
+        run: uv run python scripts/build_backend.py --platform ${{ matrix.platform }}
+
+      - name: Upload backend archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-${{ matrix.platform }}
+          path: internal/backend/binaries/${{ matrix.platform }}/backend.tar.zst
+          if-no-files-found: error
+
   release:
     name: Release Go Binaries via GoReleaser
+    needs: [build-backends]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -26,17 +72,26 @@ jobs:
         with:
           go-version: '1.26.x'
 
-      - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
-        with:
-          python-version: '3.13'
-          enable-cache: true
-
       - name: Install buf Proto Compiler
         run: npm install -g @bufbuild/buf
 
       - name: Generate Go Protobuf files
         run: buf generate --template buf.gen.go.yaml
+
+      - name: Download prebuilt Nuitka backend archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: backend-*
+          path: internal/backend/binaries
+          merge-multiple: false
+
+      - name: Stage downloaded backend archives
+        run: |
+          for platform in linux_amd64 darwin_arm64 windows_amd64; do
+            mkdir -p "internal/backend/binaries/${platform}"
+            mv "internal/backend/binaries/backend-${platform}/backend.tar.zst" "internal/backend/binaries/${platform}/backend.tar.zst"
+            rmdir "internal/backend/binaries/backend-${platform}"
+          done
 
       - name: Install ALSA dependencies
         run: |
@@ -50,5 +105,6 @@ jobs:
           args: release --clean --skip=validate
         env:
           CGO_ENABLED: 1
+          SKIP_BACKEND_BUILD: '1'
+          BACKEND_PLATFORMS: 'linux_amd64 linux_arm64 darwin_arm64 windows_amd64'
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-

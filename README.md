@@ -57,12 +57,12 @@ yt-tracks                  # launch TUI
 
 ## 🖥️ Local Backend
 
-yt-tracks embeds its YouTube Music Connect RPC backend wheel (`yt-tracks-backend`)
-and `uv` inside the Go binary via `//go:embed`. The backend runs on `127.0.0.1`
-only and requires no user-installed Python — on first launch it downloads a
-CPython runtime and the Python dependencies into your user cache directory
-(network required once). You can also run `yt-tracks setup` to initialize it
-in advance with live progress.
+yt-tracks compiles its YouTube Music Connect RPC backend (`yt-tracks-backend`) with
+Nuitka (`--standalone`), compresses it with Zstandard (`backend.tar.zst`), and embeds
+it inside the Go binary via `//go:embed`. The backend runs on `127.0.0.1` only and
+requires no user-installed Python or first-run downloads — on first launch it extracts
+the self-contained runtime once into your user cache directory. You can also run
+`yt-tracks setup` to extract and verify it in advance.
 
 ## 🤝 Contributing
 

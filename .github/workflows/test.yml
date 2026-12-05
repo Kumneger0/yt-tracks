@@ -27,7 +27,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libasound2-dev protobuf-compiler gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+          sudo apt-get install -y pkg-config libasound2-dev protobuf-compiler patchelf ccache gcc-aarch64-linux-gnu libc6-dev-arm64-cross
 
       - name: Sync Python dependencies
         run: uv sync
