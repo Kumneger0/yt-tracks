@@ -56,8 +56,10 @@ case "$OS" in
     Linux)
         if [ "$ARCH" = "x86_64" ]; then
             target="Linux_x86_64"
+        elif [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then
+            target="Linux_arm64"
         else
-            log "Unsupported architecture: $ARCH on Linux. Currently only x86_64 is supported."
+            log "Unsupported architecture: $ARCH on Linux. Currently only x86_64 and arm64 are supported."
             exit 1
         fi
         ext="tar.gz"

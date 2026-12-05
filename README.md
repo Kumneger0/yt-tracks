@@ -25,7 +25,7 @@ check the [docs](https://yt-tracks.kumneger.dev) for the full lowdown on how to 
 
 ## 📦 Prerequisites & Installation
 
-Make sure `yt-dlp` and `ffmpeg` are installed and available on your `PATH`, then install a pre-built release for **Linux x86-64**, **macOS Apple Silicon**, or **Windows x86-64**:
+Make sure `yt-dlp` and `ffmpeg` are installed and available on your `PATH`, then install a pre-built release for **Linux (x86-64 / ARM64)**, **macOS Apple Silicon**, or **Windows x86-64**:
 
 - **Linux / macOS**:
   ```bash

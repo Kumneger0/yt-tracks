@@ -18,6 +18,8 @@ jobs:
         include:
           - platform: linux_amd64
             os: ubuntu-22.04
+          - platform: linux_arm64
+            os: ubuntu-22.04-arm
           - platform: darwin_arm64
             os: macos-15
           - platform: windows_amd64
@@ -87,7 +89,7 @@ jobs:
 
       - name: Stage downloaded backend archives
         run: |
-          for platform in linux_amd64 darwin_arm64 windows_amd64; do
+          for platform in linux_amd64 linux_arm64 darwin_arm64 windows_amd64; do
             mkdir -p "internal/backend/binaries/${platform}"
             mv "internal/backend/binaries/backend-${platform}/backend.tar.zst" "internal/backend/binaries/${platform}/backend.tar.zst"
             rmdir "internal/backend/binaries/backend-${platform}"

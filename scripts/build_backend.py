@@ -20,6 +20,7 @@ CORE_ROOT = Path(__file__).resolve().parent.parent
 
 class TargetPlatform(StrEnum):
     LINUX_AMD64 = "linux_amd64"
+    LINUX_ARM64 = "linux_arm64"
     DARWIN_ARM64 = "darwin_arm64"
     WINDOWS_AMD64 = "windows_amd64"
 
