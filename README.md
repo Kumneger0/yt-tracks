@@ -40,7 +40,7 @@ Make sure `yt-dlp` and `ffmpeg` are installed and available on your `PATH`, then
 Quick start:
 
 ```bash
-yt-tracks setup            # optional: pre-download CPython & backend deps with progress
+yt-tracks setup            # optional: extract & verify the local backend runtime in advance
 yt-tracks extract-cookies  # extract YouTube Music cookies from chrome, firefox, or safari
 yt-tracks                  # launch TUI
 ```

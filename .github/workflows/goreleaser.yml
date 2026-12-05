@@ -95,18 +95,12 @@ jobs:
             rmdir "internal/backend/binaries/backend-${platform}"
           done
 
-      - name: Install ALSA dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libasound2-dev unzip
-
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v7
         with:
           version: '~> v2'
           args: release --clean --skip=validate
         env:
-          CGO_ENABLED: 1
           SKIP_BACKEND_BUILD: '1'
           BACKEND_PLATFORMS: 'linux_amd64 linux_arm64 darwin_arm64 windows_amd64'
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

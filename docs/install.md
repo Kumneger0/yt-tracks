@@ -53,12 +53,6 @@ make build
 > **Note:** Run `make backend` before `make build`. Without the embedded backend,
 > there is no Connect RPC server to connect to.
 
-> **Note for Linux Users:**
-> Ensure `gcc` is installed on your system to support CGO audio bindings:
-> ```bash
-> CGO_ENABLED=1 make build
-> ```
-
 ### 4. Install & Launch
 
 To install `yt-tracks` to `/usr/local/bin`:
