@@ -127,8 +127,13 @@ def build_backend(target_platform: TargetPlatform, zstd_level: int) -> None:
         "--include-package-data=ytmusicapi",
         "--include-package-data=certifi",
         "--nofollow-import-to=basedpyright,nodejs_wheel,pytest,unittest",
-        str(CORE_ROOT / "scripts" / "backend_entry.py"),
     ]
+    if target_platform is TargetPlatform.WINDOWS_AMD64:
+        # MSVC cl.exe hits C1002/C1060 heap exhaustion on large protobuf C modules
+        # on GitHub Actions Windows runners; Zig (LLVM/clang) + bounded parallelism
+        # avoids MSVC pass-2 OOM and supports Python 3.13.
+        nuitka_cmd.extend(["--zig", "--lto=no", "--jobs=2"])
+    nuitka_cmd.append(str(CORE_ROOT / "scripts" / "backend_entry.py"))
 
     print(f"--> Compiling Python backend with Nuitka (--standalone) for {target_platform.value}", flush=True)
     run(nuitka_cmd, cwd=CORE_ROOT)
