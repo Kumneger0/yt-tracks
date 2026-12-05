@@ -96,12 +96,12 @@ const description = "A fast, keyboard-driven terminal user interface client for 
       </div>
 
       <p class="text-sm sm:text-base text-terminal-muted mb-6 leading-relaxed">
-        Download pre-built binaries for <strong class="text-terminal-text font-medium">Linux x86-64</strong>, <strong class="text-terminal-text font-medium">macOS Apple Silicon</strong>, and <strong class="text-terminal-text font-medium">Windows x86-64</strong> from the <a href="https://github.com/Kumneger0/yt-tracks/releases" target="_blank" rel="noopener noreferrer" class="text-terminal-accent hover:underline font-medium">GitHub Releases</a> page, or run an installer script:
+        Download pre-built binaries for <strong class="text-terminal-text font-medium">Linux (x86-64 / ARM64)</strong>, <strong class="text-terminal-text font-medium">macOS Apple Silicon</strong>, and <strong class="text-terminal-text font-medium">Windows x86-64</strong> from the <a href="https://github.com/Kumneger0/yt-tracks/releases" target="_blank" rel="noopener noreferrer" class="text-terminal-accent hover:underline font-medium">GitHub Releases</a> page, or run an installer script:
       </p>
 
       <div class="space-y-4">
         <div>
-          <span class="block text-xs font-mono uppercase tracking-wider text-terminal-muted mb-2">// Linux x86-64 / macOS Apple Silicon</span>
+          <span class="block text-xs font-mono uppercase tracking-wider text-terminal-muted mb-2">// Linux (x86-64 / ARM64) / macOS Apple Silicon</span>
           <div class="relative">
             <pre class="bg-terminal-surface border border-terminal-border rounded-xl p-4 sm:p-5 pr-14 sm:pr-16 text-sm font-mono text-terminal-text overflow-x-auto"><code id="cmd-install-unix">curl -fsSL https://raw.githubusercontent.com/Kumneger0/yt-tracks/main/install.sh | bash</code></pre>
             <CopyButton targetId="cmd-install-unix" label="Copy Linux and macOS install command" tipSide="top" class="absolute top-1/2 -translate-y-1/2 right-3" />
@@ -187,10 +187,10 @@ const description = "A fast, keyboard-driven terminal user interface client for 
       </div>
 
       <p class="text-sm sm:text-base text-terminal-muted mb-4 leading-relaxed">
-        Initialize the embedded local backend (or let it initialize automatically on first run — one-time network access required to cache CPython and dependencies), authenticate with your browser cookies, and launch the client:
+        Extract and verify the embedded local backend (or let it extract automatically on first run — no Python installation or first-run downloads required), authenticate with your browser cookies, and launch the client:
       </p>
       <div class="relative">
-        <pre class="bg-terminal-surface border border-terminal-border rounded-xl p-4 sm:p-5 pr-14 sm:pr-16 text-sm font-mono text-terminal-text overflow-x-auto"><code id="cmd-quickstart"># 1. (Optional) Pre-download CPython &amp; backend dependencies with live progress
+        <pre class="bg-terminal-surface border border-terminal-border rounded-xl p-4 sm:p-5 pr-14 sm:pr-16 text-sm font-mono text-terminal-text overflow-x-auto"><code id="cmd-quickstart"># 1. (Optional) Extract &amp; verify the local backend runtime in advance
 yt-tracks setup
 
 # 2. Extract session cookies automatically from installed browser (chrome, firefox, safari)
@@ -235,7 +235,7 @@ yt-tracks</code></pre>
                   <CopyButton targetId="cmd-cli-setup" label="Copy yt-tracks setup command" tipSide="right" />
                 </div>
               </td>
-              <td class="px-5 py-3.5">Download CPython and initialize the local backend runtime in advance with live progress (also available via <code class="bg-terminal-surface border border-terminal-border text-terminal-accent px-1.5 py-0.5 rounded font-mono text-xs">--setup</code>).</td>
+              <td class="px-5 py-3.5">Extract and verify the embedded local backend runtime in advance (also available via <code class="bg-terminal-surface border border-terminal-border text-terminal-accent px-1.5 py-0.5 rounded font-mono text-xs">--setup</code>).</td>
             </tr>
             <tr class="hover:bg-terminal-surface/50 transition-colors">
               <td class="px-5 py-3.5 font-mono text-terminal-accent whitespace-nowrap">
@@ -281,7 +281,7 @@ yt-tracks</code></pre>
             <tbody class="divide-y divide-terminal-border text-terminal-muted">
               <tr class="hover:bg-terminal-surface/50 transition-colors">
                 <td class="px-5 py-3.5 font-mono text-terminal-accent whitespace-nowrap">--setup</td>
-                <td class="px-5 py-3.5">Download and initialize the local backend runtime without starting the TUI.</td>
+                <td class="px-5 py-3.5">Extract and verify the embedded local backend runtime without starting the TUI.</td>
               </tr>
               <tr class="hover:bg-terminal-surface/50 transition-colors">
                 <td class="px-5 py-3.5 font-mono text-terminal-accent whitespace-nowrap">-d, --debug-dir &lt;path&gt;</td>
@@ -336,7 +336,7 @@ yt-tracks</code></pre>
         </ul>
 
         <p class="text-sm text-terminal-muted pt-2">
-          Logs default to your state directory (overrideable via <code class="bg-terminal-surface border border-terminal-border text-terminal-accent px-1 py-0.5 rounded font-mono text-xs">--debug-dir</code> or <code class="bg-terminal-surface border border-terminal-border text-terminal-accent px-1 py-0.5 rounded font-mono text-xs">config.json</code> <code class="bg-terminal-surface border border-terminal-border text-terminal-accent px-1 py-0.5 rounded font-mono text-xs">debug-dir</code>; <code class="bg-terminal-surface border border-terminal-border text-terminal-accent px-1.5 py-0.5 rounded font-mono text-xs">yt-tracks log</code> prints <code class="bg-terminal-surface border border-terminal-border text-terminal-accent px-1 py-0.5 rounded font-mono text-xs">yt-tracks.log</code> only, while <code class="bg-terminal-surface border border-terminal-border text-terminal-accent px-1 py-0.5 rounded font-mono text-xs">yt-dlp-error.log</code> and <code class="bg-terminal-surface border border-terminal-border text-terminal-accent px-1 py-0.5 rounded font-mono text-xs">ffstderr.log</code> can be inspected directly), and the embedded <code class="bg-terminal-surface border border-terminal-border text-terminal-accent px-1.5 py-0.5 rounded font-mono text-xs">uv</code> + CPython runtime is cached in your user cache directory:
+          Logs default to your state directory (overrideable via <code class="bg-terminal-surface border border-terminal-border text-terminal-accent px-1 py-0.5 rounded font-mono text-xs">--debug-dir</code> or <code class="bg-terminal-surface border border-terminal-border text-terminal-accent px-1 py-0.5 rounded font-mono text-xs">config.json</code> <code class="bg-terminal-surface border border-terminal-border text-terminal-accent px-1 py-0.5 rounded font-mono text-xs">debug-dir</code>; <code class="bg-terminal-surface border border-terminal-border text-terminal-accent px-1.5 py-0.5 rounded font-mono text-xs">yt-tracks log</code> prints <code class="bg-terminal-surface border border-terminal-border text-terminal-accent px-1 py-0.5 rounded font-mono text-xs">yt-tracks.log</code> only, while <code class="bg-terminal-surface border border-terminal-border text-terminal-accent px-1 py-0.5 rounded font-mono text-xs">yt-dlp-error.log</code> and <code class="bg-terminal-surface border border-terminal-border text-terminal-accent px-1 py-0.5 rounded font-mono text-xs">ffstderr.log</code> can be inspected directly), and the extracted standalone local backend runtime is cached in your user cache directory:
         </p>
         <ul class="space-y-1.5 text-sm text-terminal-text font-mono">
           <li class="flex items-center gap-2">

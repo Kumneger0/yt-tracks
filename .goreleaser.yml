@@ -38,14 +38,6 @@ builds:
         goarch: arm64
       - goos: windows
         goarch: "386"
-    
-
-    overrides:
-      - goos: linux
-        goarch: amd64
-        env:
-          - CGO_ENABLED=1 
-          - CC=gcc
 
 archives:
   - ids:

@@ -24,7 +24,7 @@ Install both using your OS package manager:
 | Command | Purpose |
 | --- | --- |
 | `yt-tracks` | Launch the interactive terminal user interface. |
-| `yt-tracks setup` | Download CPython and initialize the local backend runtime in advance (also available via `--setup`). |
+| `yt-tracks setup` | Extract and verify the embedded local backend runtime in advance (also available via `--setup`). |
 | `yt-tracks extract-cookies` | Automatically extract YouTube Music cookies from supported browsers (`chrome`, `firefox`, `safari`), verify via API, and store locally. |
 | `yt-tracks version` | Print application version. |
 | `yt-tracks log` | Print `yt-tracks.log` only (inspect `yt-dlp-error.log` and `ffstderr.log` directly for subprocess diagnostics). |
@@ -33,7 +33,7 @@ Install both using your OS package manager:
 
 | Option | Purpose |
 | --- | --- |
-| `--setup` | Download and initialize the local backend runtime without starting the TUI. |
+| `--setup` | Extract and verify the embedded local backend runtime without starting the TUI. |
 | `-d`, `--debug-dir <path>` | Override the directory where `yt-tracks.log`, `yt-dlp-error.log`, and `ffstderr.log` are written. |
 | `YT_TRACKS_YTDLP_VERBOSE=1` | Enable `yt-dlp -v` verbose output in `yt-dlp-error.log` for troubleshooting stream extraction. |
 
@@ -88,7 +88,7 @@ Logs are written to your state directory by default (or to the directory set via
 - **macOS**: `~/Library/State/yt-tracks/logs/`
 - **Windows**: `%APPDATA%\yt-tracks\logs\`
 
-The embedded `uv` binary and backend CPython virtualenv are cached in your user cache directory:
+The extracted standalone local backend runtime is cached in your user cache directory:
 - **Linux**: `~/.cache/yt-tracks/` (`$XDG_CACHE_HOME/yt-tracks/`)
 - **macOS**: `~/Library/Caches/yt-tracks/`
 - **Windows**: `%LOCALAPPDATA%\yt-tracks\`

@@ -27,7 +27,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libasound2-dev patchelf ccache gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+          sudo apt-get install -y patchelf ccache
 
       - name: Sync Python dependencies
         run: uv sync
