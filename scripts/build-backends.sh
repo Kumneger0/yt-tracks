@@ -4,49 +4,60 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-UV_VERSION="${UV_VERSION:-0.11.6}"
-UV_CACHE_DIR="$ROOT/build/uv-cache/$UV_VERSION"
-BIN_DIR="internal/backend/binaries"
-mkdir -p "$UV_CACHE_DIR" "$BIN_DIR/wheel"
-rm -f internal/backend/embedded_*.go
-
-echo "--> Generating Python protobuf / Connect modules"
-buf generate --template buf.gen.python.yaml
-
-echo "--> Building Python wheel"
-rm -f "$BIN_DIR"/wheel/*.whl "$BIN_DIR/wheel/.gitignore"
-tmp_wheel="$(mktemp -d)"
-uv build --wheel --out-dir "$tmp_wheel"
-cp "$tmp_wheel"/yt_tracks-*.whl "$BIN_DIR/wheel/"
-rm -rf "$tmp_wheel"
-
-echo "--> Preparing uv $UV_VERSION binaries"
-# Format: <goos>_<goarch> <uv_target> <exe_name> <archive_ext>
-TARGETS=(
-    "linux_amd64 x86_64-unknown-linux-musl uv tar.gz"
-    "darwin_arm64 aarch64-apple-darwin uv tar.gz"
-    "windows_amd64 x86_64-pc-windows-msvc uv.exe zip"
-)
-
-for target in "${TARGETS[@]}"; do
-    read -r platform uv_target exe format <<< "$target"
-    archive_name="uv-${uv_target}.${format}"
-    archive_path="$UV_CACHE_DIR/$archive_name"
-    url="https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${archive_name}"
-
-    if [ ! -f "$archive_path" ]; then
-        echo "   Downloading $url"
-        curl -fsSL -o "${archive_path}.tmp" "$url"
-        mv "${archive_path}.tmp" "$archive_path"
+detect_selected_platform() {
+    if command -v go >/dev/null 2>&1; then
+        echo "$(go env GOOS)_$(go env GOARCH)"
+        return
     fi
+    local os_name arch_name
+    os_name="$(uname -s | tr '[:upper:]' '[:lower:]')"
+    arch_name="$(uname -m)"
+    case "$arch_name" in
+        x86_64|amd64) arch_name="amd64" ;;
+        arm64|aarch64) arch_name="arm64" ;;
+    esac
+    echo "${os_name}_${arch_name}"
+}
 
-    target_dir="$BIN_DIR/$platform"
-    mkdir -p "$target_dir"
-    if [ "$format" = "zip" ]; then
-        unzip -jqo "$archive_path" "$exe" -d "$target_dir"
+if [ "${SKIP_BACKEND_BUILD:-0}" = "1" ]; then
+    selected_platform=""
+    args=("$@")
+    i=0
+    while [ "$i" -lt "${#args[@]}" ]; do
+        arg="${args[$i]}"
+        case "$arg" in
+            --platform=*)
+                selected_platform="${arg#--platform=}"
+                ;;
+            --platform)
+                i=$((i + 1))
+                if [ "$i" -lt "${#args[@]}" ]; then
+                    selected_platform="${args[$i]}"
+                fi
+                ;;
+        esac
+        i=$((i + 1))
+    done
+
+    platforms=()
+    if [ -n "$selected_platform" ]; then
+        platforms=("$selected_platform")
+    elif [ -n "${BACKEND_PLATFORMS:-}" ]; then
+        read -r -a platforms <<< "$BACKEND_PLATFORMS"
     else
-        tar -xzf "$archive_path" -C "$target_dir" --strip-components=1 "uv-${uv_target}/$exe"
+        platforms=("$(detect_selected_platform)")
     fi
-    chmod +x "$target_dir/$exe"
-    echo "   $platform -> $target_dir/$exe"
-done
+
+    for p in "${platforms[@]}"; do
+        archive="internal/backend/binaries/${p}/backend.tar.zst"
+        if [ ! -s "$archive" ]; then
+            echo "Error: SKIP_BACKEND_BUILD=1 set, but required backend archive is missing or empty: $archive" >&2
+            exit 1
+        fi
+    done
+
+    echo "--> SKIP_BACKEND_BUILD=1 set; verified staged backend archive(s): ${platforms[*]}"
+    exit 0
+fi
+
+exec uv run python scripts/build_backend.py "$@"

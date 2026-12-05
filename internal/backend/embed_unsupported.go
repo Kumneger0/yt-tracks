@@ -4,4 +4,4 @@ package backend
 
 import "embed"
 
-var embeddedUVFS embed.FS
+var embeddedBackendFS embed.FS

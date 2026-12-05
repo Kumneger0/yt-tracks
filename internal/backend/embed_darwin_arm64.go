@@ -5,4 +5,4 @@ package backend
 import "embed"
 
 //go:embed all:binaries/darwin_arm64
-var embeddedUVFS embed.FS
+var embeddedBackendFS embed.FS

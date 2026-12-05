@@ -1,9 +1,23 @@
 project_name?=yt-tracks
 BACKEND_STAMP := build/.backend.stamp
-BACKEND_SOURCES := $(shell find grpc_server -path 'grpc_server/gen' -prune -o -name '__pycache__' -prune -o -type f -print 2>/dev/null) proto/music.proto pyproject.toml $(wildcard uv.lock) buf.gen.python.yaml scripts/build-backends.sh
+BACKEND_SOURCES := $(shell find grpc_server -path 'grpc_server/gen' -prune -o -name '__pycache__' -prune -o -type f -print 2>/dev/null) proto/music.proto pyproject.toml $(wildcard uv.lock) buf.gen.python.yaml scripts/build-backends.sh scripts/build_backend.py scripts/backend_entry.py
 GO_SOURCES := $(shell find . -path './.venv' -prune -o -path './build' -prune -o -path './docs' -prune -o -path './main.build' -prune -o -path './main.dist' -prune -o -name '*.go' -print 2>/dev/null) go.mod go.sum
-ifeq ($(and $(wildcard internal/backend/binaries/wheel/*.whl),$(wildcard internal/backend/binaries/linux_amd64/uv),$(wildcard internal/backend/binaries/darwin_arm64/uv),$(wildcard internal/backend/binaries/windows_amd64/uv.exe)),)
+TARGET_OS := $(shell go env GOOS)
+TARGET_ARCH := $(shell go env GOARCH)
+HOST_OS := $(shell go env GOHOSTOS)
+HOST_ARCH := $(shell go env GOHOSTARCH)
+TARGET_PLATFORM := $(TARGET_OS)_$(TARGET_ARCH)
+HOST_PLATFORM := $(HOST_OS)_$(HOST_ARCH)
+TARGET_BACKEND_ARCHIVE := internal/backend/binaries/$(TARGET_PLATFORM)/backend.tar.zst
+ifneq ($(TARGET_PLATFORM),$(HOST_PLATFORM))
+BACKEND_PREREQ := verify-backend-archive
+else ifeq ($(SKIP_BACKEND_BUILD),1)
+BACKEND_PREREQ := verify-backend-archive
+else
+BACKEND_PREREQ := $(BACKEND_STAMP)
+ifeq ($(wildcard $(TARGET_BACKEND_ARCHIVE)),)
 .PHONY: $(BACKEND_STAMP)
+endif
 endif
 
 default: help
@@ -16,7 +30,7 @@ help: ## show this help message
 .PHONY: build
 build: $(project_name) ## build the Go application
 
-$(project_name): $(BACKEND_STAMP) $(GO_SOURCES)
+$(project_name): $(BACKEND_PREREQ) $(GO_SOURCES)
 	@echo "--> Building Go application..."
 	@go build -ldflags "-X main.version=$(shell git describe --abbrev=0 --tags) -X main.Debug=true" -o $(project_name)
 
@@ -90,18 +104,34 @@ server-sync: ## sync python virtual environment dependencies
 	@echo "Syncing virtual environment dependencies using uv..."
 	uv sync
 
+.PHONY: verify-backend-archive
+verify-backend-archive:
+	@if [ ! -s "$(TARGET_BACKEND_ARCHIVE)" ]; then \
+		echo "Error: missing or empty backend archive for $(TARGET_PLATFORM): $(TARGET_BACKEND_ARCHIVE)" >&2; \
+		echo "Nuitka cannot cross-compile; build $(TARGET_BACKEND_ARCHIVE) on a native $(TARGET_PLATFORM) host first." >&2; \
+		exit 1; \
+	fi
+
 $(BACKEND_STAMP): $(BACKEND_SOURCES)
-	@echo "--> Building Python backend assets"
-	@./scripts/build-backends.sh
-	@mkdir -p $(dir $@)
-	@touch $@
+	@if [ "$(SKIP_BACKEND_BUILD)" = "1" ]; then \
+		SKIP_BACKEND_BUILD=1 ./scripts/build-backends.sh --platform "$(TARGET_PLATFORM)"; \
+	else \
+		echo "--> Building Python backend assets"; \
+		./scripts/build-backends.sh --platform "$(HOST_PLATFORM)"; \
+		mkdir -p $(dir $@); \
+		touch $@; \
+	fi
 
 .PHONY: backend
-backend: ## build the Python backend wheel and fetch uv binaries for embedding
-	@echo "--> Building Python backend assets"
-	@./scripts/build-backends.sh
-	@mkdir -p $(dir $(BACKEND_STAMP))
-	@touch $(BACKEND_STAMP)
+backend: ## compile the Python backend with Nuitka (--standalone) and archive as .tar.zst
+	@if [ "$(SKIP_BACKEND_BUILD)" = "1" ]; then \
+		SKIP_BACKEND_BUILD=1 ./scripts/build-backends.sh --platform "$(TARGET_PLATFORM)"; \
+	else \
+		echo "--> Building Python backend assets"; \
+		./scripts/build-backends.sh --platform "$(HOST_PLATFORM)"; \
+		mkdir -p $(dir $(BACKEND_STAMP)); \
+		touch $(BACKEND_STAMP); \
+	fi
 
 .PHONY: clean
 clean: ## clean up both go and python generated files

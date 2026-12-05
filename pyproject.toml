@@ -22,6 +22,8 @@ yt-tracks-backend = "grpc_server.main:serve"
 [dependency-groups]
 dev = [
     "basedpyright>=1.39.9",
+    "nuitka>=4.4.1",
+    "zstandard>=0.26.0",
 ]
 
 [tool.hatch.build]

@@ -23,6 +23,7 @@ Before starting, ensure you have the following installed:
 - **System Dependencies**:
   - **[yt-dlp](https://github.com/yt-dlp/yt-dlp)**: Required for extracting and fetching YouTube Music audio stream URLs
   - **[ffmpeg](https://ffmpeg.org/)**: Required for audio stream decoding and playback
+  - **C compiler** (`gcc`/`clang`/`MSVC`) and **`patchelf`** (Linux): Required by Nuitka when compiling the embedded Python backend (`make backend`)
 
 ---
 
@@ -57,7 +58,7 @@ Before starting, ensure you have the following installed:
 
 | Command | Description |
 | --- | --- |
-| `make backend` | Build the Python backend wheel and fetch `uv` binaries for embedding |
+| `make backend` | Compile the Python backend with Nuitka (`--standalone`) and archive it as `.tar.zst` for embedding |
 | `make run` | Build and run the TUI locally |
 | `make proto` | Generate Protobuf & Connect RPC code for both Go and Python |
 | `make hooks` | Set up local git commit hooks |
