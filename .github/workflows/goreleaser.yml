@@ -81,7 +81,7 @@ jobs:
         run: buf generate --template buf.gen.go.yaml
 
       - name: Download prebuilt Nuitka backend archives
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: backend-*
           path: internal/backend/binaries
