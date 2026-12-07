@@ -51,7 +51,7 @@ jobs:
         run: uv run python scripts/build_backend.py --platform ${{ matrix.platform }}
 
       - name: Upload backend archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-${{ matrix.platform }}
           path: internal/backend/binaries/${{ matrix.platform }}/backend.tar.zst
