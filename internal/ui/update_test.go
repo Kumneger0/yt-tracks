@@ -1061,7 +1061,56 @@ func TestGetMusicMetadataArtURL(t *testing.T) {
 	withoutArt := getMusicMetadata(MusicMetadata{
 		title: "Track Two",
 	})
-	if _, ok := withoutArt["mpris:artUrl"]; ok {
-		t.Fatalf("expected mpris:artUrl to be omitted when artURL is empty, got %v", withoutArt["mpris:artUrl"])
+	if got, ok := withoutArt["mpris:artUrl"]; !ok || got != "" {
+		t.Fatalf("expected mpris:artUrl to be empty string when artURL is empty, got %v (present=%v)", got, ok)
+	}
+}
+
+func TestResolveTrackArtURL(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		track    *musicpb.Song
+		expected string
+	}{
+		{
+			name:     "nil track",
+			track:    nil,
+			expected: "",
+		},
+		{
+			name: "prefers thumbnail over video id",
+			track: &musicpb.Song{
+				VideoId: "abc123",
+				Thumbnails: []*musicpb.Thumbnail{
+					{Url: "https://example.com/thumb.jpg", Width: 226, Height: 226},
+				},
+			},
+			expected: "https://example.com/thumb.jpg",
+		},
+		{
+			name: "falls back to ytimg url when thumbnails empty",
+			track: &musicpb.Song{
+				VideoId: "abc123",
+			},
+			expected: "https://i.ytimg.com/vi/abc123/hqdefault.jpg",
+		},
+		{
+			name:     "empty when neither thumbnails nor video id exist",
+			track:    &musicpb.Song{},
+			expected: "",
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := resolveTrackArtURL(testCase.track)
+			if got != testCase.expected {
+				t.Fatalf("resolveTrackArtURL() = %q, want %q", got, testCase.expected)
+			}
+		})
 	}
 }

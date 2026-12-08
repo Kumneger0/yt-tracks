@@ -41,17 +41,28 @@ type MusicMetadata struct {
 }
 
 func getMusicMetadata(music MusicMetadata) map[string]any {
-	metadata := map[string]any{
+	return map[string]any{
 		"mpris:trackid": "/org/mpris/MediaPlayer2/" + music.title,
 		"xesam:title":   music.title,
 		"xesam:artist":  music.artistName,
 		"xesam:length":  music.length,
 		"xesam:album":   music.albumName,
+		"mpris:artUrl":  music.artURL,
 	}
-	if music.artURL != "" {
-		metadata["mpris:artUrl"] = music.artURL
+}
+
+func resolveTrackArtURL(track *musicpb.Song) string {
+	if track == nil {
+		return ""
 	}
-	return metadata
+	if artURL := selectBestThumbnailURL(track.Thumbnails); artURL != "" {
+		return artURL
+	}
+	trimmedID := strings.TrimSpace(track.VideoId)
+	if trimmedID != "" {
+		return "https://i.ytimg.com/vi/" + trimmedID + "/hqdefault.jpg"
+	}
+	return ""
 }
 
 func selectBestThumbnailURL(thumbnails []*musicpb.Thumbnail) string {
@@ -2442,7 +2453,7 @@ func (m Model) PlaySelectedMusic(selectedMusic types.PlaylistTrackObject) (Model
 		length:     int64(selectedMusic.Track.DurationSeconds * 1000),
 		title:      selectedMusic.Track.Title,
 		albumName:  selectedMusic.Track.Album,
-		artURL:     selectBestThumbnailURL(selectedMusic.Track.Thumbnails),
+		artURL:     resolveTrackArtURL(selectedMusic.Track),
 	})
 
 	if m.DBusConn != nil {
