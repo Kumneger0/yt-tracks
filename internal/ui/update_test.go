@@ -988,3 +988,80 @@ func TestUpdate_PrefetchCancelOnPlaybackChange(t *testing.T) {
 		t.Fatal("expected prefetchCancel to be cleared after PlaySelectedMusic")
 	}
 }
+
+func TestSelectBestThumbnailURL(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		thumbnails []*musicpb.Thumbnail
+		expected   string
+	}{
+		{
+			name:       "nil slice",
+			thumbnails: nil,
+			expected:   "",
+		},
+		{
+			name:       "empty slice",
+			thumbnails: []*musicpb.Thumbnail{},
+			expected:   "",
+		},
+		{
+			name: "skips nil and blank urls",
+			thumbnails: []*musicpb.Thumbnail{
+				nil,
+				{Url: "   ", Width: 500, Height: 500},
+				{Url: " https://example.com/cover.jpg ", Width: 120, Height: 120},
+			},
+			expected: "https://example.com/cover.jpg",
+		},
+		{
+			name: "selects highest resolution",
+			thumbnails: []*musicpb.Thumbnail{
+				{Url: "https://example.com/small.jpg", Width: 60, Height: 60},
+				{Url: "https://example.com/large.jpg", Width: 544, Height: 544},
+				{Url: "https://example.com/medium.jpg", Width: 226, Height: 226},
+			},
+			expected: "https://example.com/large.jpg",
+		},
+		{
+			name: "falls back to last non-empty when dimensions are zero",
+			thumbnails: []*musicpb.Thumbnail{
+				{Url: "https://example.com/first.jpg"},
+				{Url: "https://example.com/last.jpg"},
+			},
+			expected: "https://example.com/last.jpg",
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := selectBestThumbnailURL(testCase.thumbnails)
+			if got != testCase.expected {
+				t.Fatalf("selectBestThumbnailURL() = %q, want %q", got, testCase.expected)
+			}
+		})
+	}
+}
+
+func TestGetMusicMetadataArtURL(t *testing.T) {
+	t.Parallel()
+
+	withArt := getMusicMetadata(MusicMetadata{
+		title:  "Track One",
+		artURL: "https://example.com/art.jpg",
+	})
+	if got, ok := withArt["mpris:artUrl"]; !ok || got != "https://example.com/art.jpg" {
+		t.Fatalf("mpris:artUrl = %v (present=%v), want https://example.com/art.jpg", got, ok)
+	}
+
+	withoutArt := getMusicMetadata(MusicMetadata{
+		title: "Track Two",
+	})
+	if _, ok := withoutArt["mpris:artUrl"]; ok {
+		t.Fatalf("expected mpris:artUrl to be omitted when artURL is empty, got %v", withoutArt["mpris:artUrl"])
+	}
+}

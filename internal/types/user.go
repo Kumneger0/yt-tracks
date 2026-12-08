@@ -53,6 +53,7 @@ type HomePageContentItem struct {
 	Description     string
 	Artists         []*musicpb.Artist
 	DurationSeconds int32
+	Thumbnails      []*musicpb.Thumbnail
 }
 
 func (h HomePageContentItem) FilterValue() string {

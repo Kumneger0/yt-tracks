@@ -37,17 +37,43 @@ type MusicMetadata struct {
 	title      string
 	length     int64
 	albumName  string
+	artURL     string
 }
 
 func getMusicMetadata(music MusicMetadata) map[string]any {
-	var metadata = map[string]any{
+	metadata := map[string]any{
 		"mpris:trackid": "/org/mpris/MediaPlayer2/" + music.title,
 		"xesam:title":   music.title,
 		"xesam:artist":  music.artistName,
 		"xesam:length":  music.length,
 		"xesam:album":   music.albumName,
 	}
+	if music.artURL != "" {
+		metadata["mpris:artUrl"] = music.artURL
+	}
 	return metadata
+}
+
+func selectBestThumbnailURL(thumbnails []*musicpb.Thumbnail) string {
+	var bestURL string
+	var bestArea int64
+
+	for _, thumb := range thumbnails {
+		if thumb == nil {
+			continue
+		}
+		trimmedURL := strings.TrimSpace(thumb.Url)
+		if trimmedURL == "" {
+			continue
+		}
+		area := int64(thumb.Width) * int64(thumb.Height)
+		if bestURL == "" || area >= bestArea {
+			bestURL = trimmedURL
+			bestArea = area
+		}
+	}
+
+	return bestURL
 }
 
 func (m Model) getSearchResultModel(searchResponse *types.SearchResponse) Model {
@@ -450,6 +476,7 @@ func (m Model) handleUpdateHomePageContentMessage(msg types.UpdateHomePageConten
 			Description:     content.Description,
 			Artists:         content.Artists,
 			DurationSeconds: content.DurationSeconds,
+			Thumbnails:      content.Thumbnails,
 		})
 	}
 	dims := CalculateLayoutDimensions(&m)
@@ -1603,8 +1630,9 @@ func extractTrackObject(item list.Item) *types.PlaylistTrackObject {
 		if vID != "" {
 			return &types.PlaylistTrackObject{
 				Track: &musicpb.Song{
-					VideoId: vID,
-					Title:   typedItem.ItemTitle,
+					VideoId:    vID,
+					Title:      typedItem.ItemTitle,
+					Thumbnails: typedItem.Thumbnails,
 				},
 			}
 		}
@@ -1612,9 +1640,10 @@ func extractTrackObject(item list.Item) *types.PlaylistTrackObject {
 		if typedItem.SongRelatedContent != nil && typedItem.VideoId != "" {
 			return &types.PlaylistTrackObject{
 				Track: &musicpb.Song{
-					VideoId: typedItem.VideoId,
-					Title:   typedItem.Title,
-					Artists: typedItem.Artists,
+					VideoId:    typedItem.VideoId,
+					Title:      typedItem.Title,
+					Artists:    typedItem.Artists,
+					Thumbnails: typedItem.Thumbnails,
 				},
 			}
 		}
@@ -1898,6 +1927,7 @@ func (m Model) handleHomePageEnter() (Model, tea.Cmd) {
 								Title:           contentItem.ItemTitle,
 								Artists:         contentItem.Artists,
 								DurationSeconds: contentItem.DurationSeconds,
+								Thumbnails:      contentItem.Thumbnails,
 							},
 						})
 					}
@@ -1907,9 +1937,10 @@ func (m Model) handleHomePageEnter() (Model, tea.Cmd) {
 			trackID := item.VideoID
 			playlistTrack := types.PlaylistTrackObject{
 				Track: &musicpb.Song{
-					VideoId: trackID,
-					Title:   item.ItemTitle,
-					Artists: item.Artists,
+					VideoId:    trackID,
+					Title:      item.ItemTitle,
+					Artists:    item.Artists,
+					Thumbnails: item.Thumbnails,
 				},
 			}
 
@@ -2022,8 +2053,9 @@ func (m Model) handleSelectedMainViewItem(item any) (Model, tea.Cmd) {
 	case types.SearchResultEpisodeItem:
 		return m.playStandaloneTrack(types.PlaylistTrackObject{
 			Track: &musicpb.Song{
-				VideoId: selectedItem.VideoId,
-				Title:   selectedItem.Title,
+				VideoId:    selectedItem.VideoId,
+				Title:      selectedItem.Title,
+				Thumbnails: selectedItem.Thumbnails,
 			},
 		})
 	case types.PlaylistItem:
@@ -2184,9 +2216,10 @@ func (m Model) handleRelatedContentItemEnter(selectedItem types.SongRelatedConte
 	case selectedItem.VideoId != "" || selectedItem.ContentType == "song" || selectedItem.ContentType == "video":
 		playlistTrack := types.PlaylistTrackObject{
 			Track: &musicpb.Song{
-				VideoId: selectedItem.VideoId,
-				Title:   selectedItem.Title,
-				Artists: selectedItem.Artists,
+				VideoId:    selectedItem.VideoId,
+				Title:      selectedItem.Title,
+				Artists:    selectedItem.Artists,
+				Thumbnails: selectedItem.Thumbnails,
 			},
 		}
 		relatedSongsCmd := func() tea.Msg {
@@ -2330,6 +2363,9 @@ func (m Model) getAlbumTracks(albumID string) tea.Cmd {
 		}
 		var tracks []*types.PlaylistTrackObject
 		for _, track := range albumResp.Tracks {
+			if len(track.Thumbnails) == 0 && len(albumResp.Thumbnails) > 0 {
+				track.Thumbnails = albumResp.Thumbnails
+			}
 			tracks = append(tracks, &types.PlaylistTrackObject{
 				Track: track,
 			})
@@ -2406,6 +2442,7 @@ func (m Model) PlaySelectedMusic(selectedMusic types.PlaylistTrackObject) (Model
 		length:     int64(selectedMusic.Track.DurationSeconds * 1000),
 		title:      selectedMusic.Track.Title,
 		albumName:  selectedMusic.Track.Album,
+		artURL:     selectBestThumbnailURL(selectedMusic.Track.Thumbnails),
 	})
 
 	if m.DBusConn != nil {
