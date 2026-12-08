@@ -39,6 +39,44 @@ $(project_name): $(BACKEND_PREREQ) $(GO_SOURCES)
 install: build ## build and install yt-tracks to /usr/local/bin
 	@echo "--> Installing yt-tracks to /usr/local/bin..."
 	@sudo cp $(project_name) /usr/local/bin/
+ifeq ($(HOST_OS),linux)
+	@echo "--> Installing desktop entry and icons..."
+	@sudo install -Dm644 assets/yt-tracks.desktop /usr/local/share/applications/yt-tracks.desktop
+	@sudo install -Dm644 assets/logo.png /usr/local/share/icons/hicolor/256x256/apps/yt-tracks.png
+	@sudo install -Dm644 assets/logo.svg /usr/local/share/icons/hicolor/scalable/apps/yt-tracks.svg
+	@command -v update-desktop-database >/dev/null 2>&1 && sudo update-desktop-database /usr/local/share/applications >/dev/null 2>&1 || true
+	@command -v gtk-update-icon-cache >/dev/null 2>&1 && sudo gtk-update-icon-cache -f -t /usr/local/share/icons/hicolor >/dev/null 2>&1 || true
+else ifeq ($(HOST_OS),darwin)
+	@echo "--> Installing macOS application bundle..."
+	@app_dir="$$HOME/Applications/$(project_name).app"; \
+	macos_dir="$$app_dir/Contents/MacOS"; \
+	resources_dir="$$app_dir/Contents/Resources"; \
+	mkdir -p "$$macos_dir" "$$resources_dir"; \
+	icon_name="$(project_name).png"; \
+	if command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then \
+		tmp_dir=$$(mktemp -d); \
+		iconset_dir="$$tmp_dir/$(project_name).iconset"; \
+		mkdir -p "$$iconset_dir"; \
+		sips -z 16 16 assets/logo.png --out "$$iconset_dir/icon_16x16.png" >/dev/null 2>&1 && \
+		sips -z 32 32 assets/logo.png --out "$$iconset_dir/icon_16x16@2x.png" >/dev/null 2>&1 && \
+		sips -z 32 32 assets/logo.png --out "$$iconset_dir/icon_32x32.png" >/dev/null 2>&1 && \
+		sips -z 64 64 assets/logo.png --out "$$iconset_dir/icon_32x32@2x.png" >/dev/null 2>&1 && \
+		sips -z 128 128 assets/logo.png --out "$$iconset_dir/icon_128x128.png" >/dev/null 2>&1 && \
+		sips -z 256 256 assets/logo.png --out "$$iconset_dir/icon_128x128@2x.png" >/dev/null 2>&1 && \
+		sips -z 256 256 assets/logo.png --out "$$iconset_dir/icon_256x256.png" >/dev/null 2>&1 && \
+		iconutil -c icns "$$iconset_dir" -o "$$resources_dir/$(project_name).icns" >/dev/null 2>&1 && \
+		icon_name="$(project_name)"; \
+		rm -rf "$$tmp_dir"; \
+	fi; \
+	if [ "$$icon_name" = "$(project_name).png" ]; then \
+		cp assets/logo.png "$$resources_dir/$(project_name).png"; \
+	fi; \
+	printf '#!/bin/sh\nset -e\nosascript -e '\''tell application "Terminal"'\'' -e '\''activate'\'' -e '\''do script "/usr/local/bin/$(project_name)"'\'' -e '\''end tell'\''\n' > "$$macos_dir/$(project_name)-launcher"; \
+	chmod +x "$$macos_dir/$(project_name)-launcher"; \
+	printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n\t<key>CFBundleDevelopmentRegion</key>\n\t<string>en</string>\n\t<key>CFBundleDisplayName</key>\n\t<string>$(project_name)</string>\n\t<key>CFBundleExecutable</key>\n\t<string>$(project_name)-launcher</string>\n\t<key>CFBundleIconFile</key>\n\t<string>%s</string>\n\t<key>CFBundleIdentifier</key>\n\t<string>dev.kumneger.yt-tracks</string>\n\t<key>CFBundleInfoDictionaryVersion</key>\n\t<string>6.0</string>\n\t<key>CFBundleName</key>\n\t<string>$(project_name)</string>\n\t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n\t<key>CFBundleShortVersionString</key>\n\t<string>1.0</string>\n\t<key>LSUIElement</key>\n\t<false/>\n</dict>\n</plist>\n' "$$icon_name" > "$$app_dir/Contents/Info.plist"; \
+	lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"; \
+	[ -x "$$lsregister" ] && "$$lsregister" -f "$$app_dir" >/dev/null 2>&1 || true
+endif
 	@echo "--> Installation complete. Run 'yt-tracks' to start."
 
 .PHONY: run

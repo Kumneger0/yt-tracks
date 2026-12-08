@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <linearGradient id="crimsonPlay" x1="266" y1="194" x2="374" y2="318" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF2442" />
+      <stop offset="100%" stop-color="#FF4D6A" />
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="496" height="496" rx="112" fill="#121215" stroke="#26262C" stroke-width="4" />
+  <rect x="96" y="128" width="320" height="256" rx="20" fill="none" stroke="#303036" stroke-width="18" />
+  <rect x="140" y="242" width="96" height="28" rx="4" fill="#D4D4D8" />
+  <path d="M 266 208 Q 266 194 278.1 201.0 L 361.9 249.0 Q 374 256 361.9 263.0 L 278.1 311.0 Q 266 318 266 304 Z" fill="url(#crimsonPlay)" />
+</svg>

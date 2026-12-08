@@ -3,9 +3,10 @@
 set -e
 
 usage() {
-    echo "Usage: install.sh [tag] [--root] [-h|--help]"
+    echo "Usage: install.sh [tag] [--root] [--no-desktop] [-h|--help]"
     echo "  tag: The version to install (e.g. v1.0.0). Defaults to latest."
     echo "  --root: Allow installation as root (not recommended)."
+    echo "  --no-desktop: Skip creating a desktop/launcher icon."
     echo "  -h, --help: Show this help message."
     exit 0
 }
@@ -15,6 +16,7 @@ for arg in "$@"; do
     shift
     case "$arg" in
         "--root") override_root=1 ;;
+        "--no-desktop") no_desktop=1 ;;
         "-h"|"--help") usage ;;
         *)
         if echo "$arg" | grep -qv "^-"; then
@@ -117,6 +119,139 @@ fi
 chmod +x "$exe"
 
 rm "$archive"
+
+fetch_icon() {
+    if [ -f "$bin_dir/assets/$1" ]; then
+        cp "$bin_dir/assets/$1" "$2"
+    else
+        curl -fsSL "https://raw.githubusercontent.com/$repo/main/assets/$1" -o "$2"
+    fi
+}
+
+install_desktop_icon() {
+    case "$OS" in
+        Linux)
+            data_dir="${XDG_DATA_HOME:-$HOME/.local/share}"
+            apps_dir="$data_dir/applications"
+            png_dir="$data_dir/icons/hicolor/256x256/apps"
+            svg_dir="$data_dir/icons/hicolor/scalable/apps"
+            mkdir -p "$apps_dir" "$png_dir" "$svg_dir"
+            fetch_icon "logo.png" "$png_dir/yt-tracks.png"
+            fetch_icon "logo.svg" "$svg_dir/yt-tracks.svg"
+            cat > "$apps_dir/yt-tracks.desktop" << EOF
+[Desktop Entry]
+Version=1.0
+Name=yt-tracks
+GenericName=Music Player
+Comment=Terminal YouTube Music client
+Exec=$exe
+TryExec=$exe
+Icon=yt-tracks
+Terminal=true
+Type=Application
+Categories=Audio;Music;Player;AudioVideo;ConsoleOnly;
+Keywords=music;youtube;ytmusic;audio;player;terminal;tui;
+StartupNotify=false
+EOF
+            chmod 644 "$apps_dir/yt-tracks.desktop" "$png_dir/yt-tracks.png" "$svg_dir/yt-tracks.svg"
+            command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps_dir" >/dev/null 2>&1 || true
+            command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t "$data_dir/icons/hicolor" >/dev/null 2>&1 || true
+            ;;
+        Darwin)
+            app_dir="$HOME/Applications/yt-tracks.app"
+            macos_dir="$app_dir/Contents/MacOS"
+            resources_dir="$app_dir/Contents/Resources"
+            mkdir -p "$macos_dir" "$resources_dir"
+            tmp_dir=$(mktemp -d)
+            icon_name="yt-tracks.png"
+            if fetch_icon "logo.png" "$tmp_dir/logo.png"; then
+                if command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
+                    iconset_dir="$tmp_dir/yt-tracks.iconset"
+                    mkdir -p "$iconset_dir"
+                    sips -z 16 16 "$tmp_dir/logo.png" --out "$iconset_dir/icon_16x16.png" >/dev/null 2>&1 && \
+                    sips -z 32 32 "$tmp_dir/logo.png" --out "$iconset_dir/icon_16x16@2x.png" >/dev/null 2>&1 && \
+                    sips -z 32 32 "$tmp_dir/logo.png" --out "$iconset_dir/icon_32x32.png" >/dev/null 2>&1 && \
+                    sips -z 64 64 "$tmp_dir/logo.png" --out "$iconset_dir/icon_32x32@2x.png" >/dev/null 2>&1 && \
+                    sips -z 128 128 "$tmp_dir/logo.png" --out "$iconset_dir/icon_128x128.png" >/dev/null 2>&1 && \
+                    sips -z 256 256 "$tmp_dir/logo.png" --out "$iconset_dir/icon_128x128@2x.png" >/dev/null 2>&1 && \
+                    sips -z 256 256 "$tmp_dir/logo.png" --out "$iconset_dir/icon_256x256.png" >/dev/null 2>&1 && \
+                    iconutil -c icns "$iconset_dir" -o "$resources_dir/yt-tracks.icns" >/dev/null 2>&1 && \
+                    icon_name="yt-tracks"
+                fi
+                if [ "$icon_name" = "yt-tracks.png" ]; then
+                    cp "$tmp_dir/logo.png" "$resources_dir/yt-tracks.png"
+                fi
+            fi
+            rm -rf "$tmp_dir"
+            escaped_exe=$(printf '%s' "$exe" | sed "s/'/'\\\\''/g; s/\\\\/\\\\\\\\/g; s/\"/\\\\\"/g")
+            cat > "$macos_dir/yt-tracks-launcher" << EOF
+#!/bin/sh
+set -e
+osascript -e 'tell application "Terminal"' -e 'activate' -e 'do script "'"'$escaped_exe'"'"' -e 'end tell'
+EOF
+            chmod +x "$macos_dir/yt-tracks-launcher"
+            cat > "$app_dir/Contents/Info.plist" << EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>yt-tracks</string>
+	<key>CFBundleExecutable</key>
+	<string>yt-tracks-launcher</string>
+	<key>CFBundleIconFile</key>
+	<string>$icon_name</string>
+	<key>CFBundleIdentifier</key>
+	<string>dev.kumneger.yt-tracks</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>yt-tracks</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>LSUIElement</key>
+	<false/>
+</dict>
+</plist>
+EOF
+            lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+            [ -x "$lsregister" ] && "$lsregister" -f "$app_dir" >/dev/null 2>&1 || true
+            ;;
+        MINGW*|MSYS*|CYGWIN*)
+            fetch_icon "logo.ico" "$yt_tracks_dir/yt-tracks.ico"
+            if command -v powershell.exe >/dev/null 2>&1; then
+                win_exe="$exe"
+                win_ico="$yt_tracks_dir/yt-tracks.ico"
+                if command -v cygpath >/dev/null 2>&1; then
+                    win_exe=$(cygpath -w "$exe")
+                    win_ico=$(cygpath -w "$yt_tracks_dir/yt-tracks.ico")
+                fi
+                YT_TRACKS_TARGET="$win_exe" YT_TRACKS_ICON="$win_ico" powershell.exe -NoProfile -NonInteractive -Command '
+                    $shell = New-Object -ComObject WScript.Shell
+                    $startMenu = Join-Path ([Environment]::GetFolderPath("Programs")) "yt-tracks.lnk"
+                    $desktop = Join-Path ([Environment]::GetFolderPath("Desktop")) "yt-tracks.lnk"
+                    foreach ($linkPath in @($startMenu, $desktop)) {
+                        $shortcut = $shell.CreateShortcut($linkPath)
+                        $shortcut.TargetPath = $env:YT_TRACKS_TARGET
+                        $shortcut.WorkingDirectory = Split-Path -Parent $env:YT_TRACKS_TARGET
+                        $shortcut.IconLocation = "$($env:YT_TRACKS_ICON),0"
+                        $shortcut.Description = "Terminal YouTube Music client"
+                        $shortcut.Save()
+                    }
+                ' >/dev/null 2>&1 || return 1
+            fi
+            ;;
+    esac
+}
+
+if [ "${no_desktop:-0}" -eq 0 ]; then
+    install_desktop_icon || log "Warning: could not install desktop icon."
+fi
+rm -rf "$bin_dir/assets"
 
 notfound() {
     cat << EOINFO
