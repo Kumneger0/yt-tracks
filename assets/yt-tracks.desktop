@@ -3,7 +3,7 @@ Version=1.0
 Name=yt-tracks
 GenericName=Music Player
 Comment=Terminal YouTube Music client
-Exec=yt-tracks
+Exec=sh -c "export YT_TRACKS_BIN=\\"\\$1\\"; case \\"\\$(basename \\"\\${SHELL:-/bin/sh}\\")\\" in bash|zsh|fish) exec \\"\\$SHELL\\" -l -i -c 'exec \\"\\$YT_TRACKS_BIN\\"' ;; *) exec \\"\\$1\\" ;; esac" _ yt-tracks
 TryExec=yt-tracks
 Icon=yt-tracks
 Terminal=true

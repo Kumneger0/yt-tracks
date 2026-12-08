@@ -132,7 +132,7 @@ format_desktop_exec() {
     desktop_path=$(printf '%s' "$1" | sed 's/%/%%/g')
     case "$desktop_path" in
         *[[:space:]\"\'\\\>\<\~\|\&\;\$\*\?\#\(\)\`]*)
-            escaped_exec=$(printf '%s' "$desktop_path" | sed 's/\\/\\\\/g; s/"/\\"/g; s/\$/\\$/g; s/`/\\`/g')
+            escaped_exec=$(printf '%s' "$desktop_path" | sed 's/\\/\\\\\\\\/g; s/"/\\\\"/g; s/\$/\\\\$/g; s/`/\\\\`/g')
             printf '"%s"\n' "$escaped_exec"
             ;;
         *)
@@ -152,14 +152,18 @@ install_desktop_icon() {
             fetch_icon "logo.png" "$png_dir/yt-tracks.png" || return 1
             fetch_icon "logo.svg" "$svg_dir/yt-tracks.svg" || return 1
             desktop_exec=$(format_desktop_exec "$exe") || return 1
-            cat > "$apps_dir/yt-tracks.desktop" << EOF || return 1
+            desktop_try_exec=$(printf '%s' "$exe" | sed 's/\\/\\\\/g') || return 1
+            {
+                cat << 'EOF'
 [Desktop Entry]
 Version=1.0
 Name=yt-tracks
 GenericName=Music Player
 Comment=Terminal YouTube Music client
-Exec=$desktop_exec
-TryExec=$exe
+EOF
+                printf '%s %s\n' 'Exec=sh -c "export YT_TRACKS_BIN=\\"\\$1\\"; case \\"\\$(basename \\"\\${SHELL:-/bin/sh}\\")\\" in bash|zsh|fish) exec \\"\\$SHELL\\" -l -i -c '\''exec \\"\\$YT_TRACKS_BIN\\"'\'' ;; *) exec \\"\\$1\\" ;; esac" _' "$desktop_exec"
+                printf 'TryExec=%s\n' "$desktop_try_exec"
+                cat << 'EOF'
 Icon=yt-tracks
 Terminal=true
 Type=Application
@@ -167,6 +171,7 @@ Categories=Audio;Music;Player;AudioVideo;ConsoleOnly;
 Keywords=music;youtube;ytmusic;audio;player;terminal;tui;
 StartupNotify=false
 EOF
+            } > "$apps_dir/yt-tracks.desktop" || return 1
             chmod 644 "$apps_dir/yt-tracks.desktop" "$png_dir/yt-tracks.png" "$svg_dir/yt-tracks.svg" || return 1
             command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps_dir" >/dev/null 2>&1 || true
             command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t "$data_dir/icons/hicolor" >/dev/null 2>&1 || true
