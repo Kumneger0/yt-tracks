@@ -3,11 +3,12 @@ Version=1.0
 Name=yt-tracks
 GenericName=Music Player
 Comment=Terminal YouTube Music client
-Exec=sh -c "export YT_TRACKS_BIN=\\"\\$1\\"; case \\"\\$(basename \\"\\${SHELL:-/bin/sh}\\")\\" in bash|zsh|fish) exec \\"\\$SHELL\\" -l -i -c 'exec \\"\\$YT_TRACKS_BIN\\"' ;; *) exec \\"\\$1\\" ;; esac" _ yt-tracks
+Exec=/usr/share/yt-tracks/launcher yt-tracks
 TryExec=yt-tracks
 Icon=yt-tracks
-Terminal=true
+Terminal=false
 Type=Application
-Categories=Audio;Music;Player;AudioVideo;ConsoleOnly;
+Categories=Audio;Music;Player;AudioVideo;
 Keywords=music;youtube;ytmusic;audio;player;terminal;tui;
+StartupWMClass=dev.kumneger.yt-tracks
 StartupNotify=false

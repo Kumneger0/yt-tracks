@@ -1,0 +1,75 @@
+#!/bin/sh
+set -e
+
+app_id="dev.kumneger.yt-tracks"
+
+if [ "${1:-}" = "--run" ]; then
+    target="${2:-yt-tracks}"
+    export YT_TRACKS_BIN="$target"
+    case "$(basename "${SHELL:-/bin/sh}")" in
+        bash|zsh|fish) exec "$SHELL" -l -i -c 'exec "$YT_TRACKS_BIN"' ;;
+        *) exec "$target" ;;
+    esac
+fi
+
+target="${1:-yt-tracks}"
+case "$0" in
+    /*) self="$0" ;;
+    *) self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")" ;;
+esac
+
+has_native() {
+    bin_path=$(command -v "$1" 2>/dev/null) || return 1
+    case "$bin_path" in
+        /snap/*) return 1 ;;
+        *) return 0 ;;
+    esac
+}
+
+launch_term() {
+    case "$1" in
+        ghostty)
+            exec ghostty --class="$app_id" --gtk-single-instance=false --gtk-titlebar=false --confirm-close-surface=false --title=yt-tracks -e "$self" --run "$target"
+            ;;
+        alacritty)
+            exec alacritty --class "$app_id" --title yt-tracks -e "$self" --run "$target"
+            ;;
+        kitty)
+            exec kitty --class "$app_id" --title yt-tracks -o tab_bar_style=hidden "$self" --run "$target"
+            ;;
+        wezterm)
+            exec wezterm --config enable_tab_bar=false start --class "$app_id" -- "$self" --run "$target"
+            ;;
+        foot)
+            exec foot --app-id="$app_id" --title=yt-tracks "$self" --run "$target"
+            ;;
+    esac
+}
+
+for term in ghostty alacritty kitty wezterm foot; do
+    if has_native "$term"; then
+        launch_term "$term"
+    fi
+done
+
+for term in ghostty alacritty kitty wezterm foot; do
+    if command -v "$term" >/dev/null 2>&1; then
+        launch_term "$term"
+    fi
+done
+
+if command -v konsole >/dev/null 2>&1; then
+    exec konsole --hide-menubar --hide-tabbar -e "$self" --run "$target"
+elif command -v xfce4-terminal >/dev/null 2>&1; then
+    exec xfce4-terminal --hide-menubar --hide-toolbar --title=yt-tracks -x "$self" --run "$target"
+elif command -v ptyxis >/dev/null 2>&1; then
+    exec ptyxis --title=yt-tracks -- "$self" --run "$target"
+elif command -v gnome-terminal >/dev/null 2>&1; then
+    exec gnome-terminal --hide-menubar --title=yt-tracks -- "$self" --run "$target"
+elif command -v x-terminal-emulator >/dev/null 2>&1; then
+    exec x-terminal-emulator -e "$self" --run "$target"
+elif command -v xterm >/dev/null 2>&1; then
+    exec xterm -class "$app_id" -title yt-tracks -e "$self" --run "$target"
+else
+    exec "$self" --run "$target"
+fi

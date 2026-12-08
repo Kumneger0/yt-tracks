@@ -41,7 +41,10 @@ install: build ## build and install yt-tracks to /usr/local/bin
 	@sudo cp $(project_name) /usr/local/bin/
 ifeq ($(HOST_OS),linux)
 	@echo "--> Installing desktop entry and icons..."
-	@sudo install -Dm644 assets/yt-tracks.desktop /usr/local/share/applications/yt-tracks.desktop
+	@sudo install -Dm755 assets/yt-tracks-launcher /usr/local/share/yt-tracks/launcher
+	@sudo install -d -m755 /usr/local/share/applications
+	@sed 's|/usr/share/yt-tracks/launcher|/usr/local/share/yt-tracks/launcher|g' assets/yt-tracks.desktop | sudo tee /usr/local/share/applications/yt-tracks.desktop >/dev/null
+	@sudo chmod 644 /usr/local/share/applications/yt-tracks.desktop
 	@sudo install -Dm644 assets/logo.png /usr/local/share/icons/hicolor/256x256/apps/yt-tracks.png
 	@sudo install -Dm644 assets/logo.svg /usr/local/share/icons/hicolor/scalable/apps/yt-tracks.svg
 	@command -v update-desktop-database >/dev/null 2>&1 && sudo update-desktop-database /usr/local/share/applications >/dev/null 2>&1 || true
