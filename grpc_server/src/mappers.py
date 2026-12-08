@@ -96,7 +96,7 @@ def to_proto_song(song: YTSong) -> music_pb2.Song:
     for artist in (song.get("artists") or []):
         song_msg.artists.append(to_proto_artist(artist))
 
-    for thumbnail in (song.get("thumbnails") or []):
+    for thumbnail in (song.get("thumbnails") or song.get("thumbnail") or []):
         song_msg.thumbnails.append(to_proto_thumbnail(thumbnail))
 
     return song_msg

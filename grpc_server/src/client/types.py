@@ -33,6 +33,7 @@ class YTSong(TypedDict, total=False):
     duration_seconds: int | None
     likeStatus: str | None
     thumbnails: list[YTThumbnail]
+    thumbnail: list[YTThumbnail]
     isExplicit: bool | None
     isAvailable: bool | None
     played: str | None  # present in history items
