@@ -26,6 +26,13 @@ has_native() {
     esac
 }
 
+can_use_term() {
+    if [ "$1" = "foot" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
+        return 1
+    fi
+    return 0
+}
+
 launch_term() {
     case "$1" in
         ghostty)
@@ -47,13 +54,13 @@ launch_term() {
 }
 
 for term in ghostty alacritty kitty wezterm foot; do
-    if has_native "$term"; then
+    if can_use_term "$term" && has_native "$term"; then
         launch_term "$term"
     fi
 done
 
 for term in ghostty alacritty kitty wezterm foot; do
-    if command -v "$term" >/dev/null 2>&1; then
+    if can_use_term "$term" && command -v "$term" >/dev/null 2>&1; then
         launch_term "$term"
     fi
 done
@@ -66,10 +73,23 @@ elif command -v ptyxis >/dev/null 2>&1; then
     exec ptyxis --title=yt-tracks -- "$self" --run "$target"
 elif command -v gnome-terminal >/dev/null 2>&1; then
     exec gnome-terminal --hide-menubar --title=yt-tracks -- "$self" --run "$target"
+elif command -v kgx >/dev/null 2>&1; then
+    exec kgx -- "$self" --run "$target"
+elif command -v mate-terminal >/dev/null 2>&1; then
+    exec mate-terminal --hide-menubar -x "$self" --run "$target"
+elif command -v qterminal >/dev/null 2>&1; then
+    exec qterminal -e "$self" --run "$target"
+elif command -v cosmic-term >/dev/null 2>&1; then
+    exec cosmic-term -e "$self" --run "$target"
+elif command -v xdg-terminal-exec >/dev/null 2>&1; then
+    exec xdg-terminal-exec "$self" --run "$target"
 elif command -v x-terminal-emulator >/dev/null 2>&1; then
     exec x-terminal-emulator -e "$self" --run "$target"
 elif command -v xterm >/dev/null 2>&1; then
     exec xterm -class "$app_id" -title yt-tracks -e "$self" --run "$target"
-else
+elif [ -t 0 ] && [ -t 1 ]; then
     exec "$self" --run "$target"
+else
+    echo "yt-tracks: no supported terminal emulator found" >&2
+    exit 1
 fi

@@ -151,8 +151,13 @@ install_desktop_icon() {
             mkdir -p "$apps_dir" "$png_dir" "$svg_dir" "$yt_tracks_dir" || return 1
             fetch_asset "logo.png" "$png_dir/yt-tracks.png" || return 1
             fetch_asset "logo.svg" "$svg_dir/yt-tracks.svg" || return 1
-            fetch_asset "yt-tracks-launcher" "$yt_tracks_dir/launcher" || return 1
-            chmod 755 "$yt_tracks_dir/launcher" || return 1
+            tmp_launcher=$(mktemp "$yt_tracks_dir/.launcher.XXXXXX") || return 1
+            if ! fetch_asset "yt-tracks-launcher" "$tmp_launcher" || \
+               ! chmod 755 "$tmp_launcher" || \
+               ! mv -f "$tmp_launcher" "$yt_tracks_dir/launcher"; then
+                rm -f "$tmp_launcher"
+                return 1
+            fi
             desktop_launcher=$(format_desktop_exec "$yt_tracks_dir/launcher") || return 1
             desktop_exec=$(format_desktop_exec "$exe") || return 1
             desktop_try_exec=$(printf '%s' "$exe" | sed 's/\\/\\\\/g') || return 1
