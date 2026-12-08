@@ -101,5 +101,35 @@ else {
     Write-Info "yt-tracks is already in PATH."
 }
 
+try {
+    $iconPath = Join-Path $ytTracksDir "yt-tracks.ico"
+    $bundledIcon = Join-Path $binDir "assets\logo.ico"
+    if (Test-Path $bundledIcon) {
+        Copy-Item -Path $bundledIcon -Destination $iconPath -Force
+    }
+    else {
+        Invoke-WebRequest -Uri "https://raw.githubusercontent.com/$repo/main/assets/logo.ico" -OutFile $iconPath -UseBasicParsing
+    }
+    $bundledAssets = Join-Path $binDir "assets"
+    if (Test-Path $bundledAssets) {
+        Remove-Item -Path $bundledAssets -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    $shell = New-Object -ComObject WScript.Shell
+    $startMenuLink = Join-Path ([Environment]::GetFolderPath('Programs')) "yt-tracks.lnk"
+    $desktopLink = Join-Path ([Environment]::GetFolderPath('Desktop')) "yt-tracks.lnk"
+    foreach ($linkPath in @($startMenuLink, $desktopLink)) {
+        $shortcut = $shell.CreateShortcut($linkPath)
+        $shortcut.TargetPath = $exe
+        $shortcut.WorkingDirectory = $binDir
+        $shortcut.IconLocation = "$iconPath,0"
+        $shortcut.Description = "Terminal YouTube Music client"
+        $shortcut.Save()
+    }
+}
+catch {
+    Write-Warning "Could not create desktop shortcut: $($_.Exception.Message)"
+}
+
 Write-Success "yt-tracks v$version was successfully installed!"
 Write-Host "Restart your terminal to start using 'yt-tracks'."

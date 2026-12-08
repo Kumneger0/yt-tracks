@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=yt-tracks
+GenericName=Music Player
+Comment=Terminal YouTube Music client
+Exec=yt-tracks
+TryExec=yt-tracks
+Icon=yt-tracks
+Terminal=true
+Type=Application
+Categories=Audio;Music;Player;AudioVideo;ConsoleOnly;
+Keywords=music;youtube;ytmusic;audio;player;terminal;tui;
+StartupNotify=false
