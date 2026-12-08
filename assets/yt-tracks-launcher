@@ -1,0 +1,95 @@
+#!/bin/sh
+set -e
+
+app_id="dev.kumneger.yt-tracks"
+
+if [ "${1:-}" = "--run" ]; then
+    target="${2:-yt-tracks}"
+    export YT_TRACKS_BIN="$target"
+    case "$(basename "${SHELL:-/bin/sh}")" in
+        bash|zsh|fish) exec "$SHELL" -l -i -c 'exec "$YT_TRACKS_BIN"' ;;
+        *) exec "$target" ;;
+    esac
+fi
+
+target="${1:-yt-tracks}"
+case "$0" in
+    /*) self="$0" ;;
+    *) self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")" ;;
+esac
+
+has_native() {
+    bin_path=$(command -v "$1" 2>/dev/null) || return 1
+    case "$bin_path" in
+        /snap/*) return 1 ;;
+        *) return 0 ;;
+    esac
+}
+
+can_use_term() {
+    if [ "$1" = "foot" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
+        return 1
+    fi
+    return 0
+}
+
+launch_term() {
+    case "$1" in
+        ghostty)
+            exec ghostty --class="$app_id" --gtk-single-instance=false --gtk-titlebar=false --confirm-close-surface=false --title=yt-tracks -e "$self" --run "$target"
+            ;;
+        alacritty)
+            exec alacritty --class "$app_id" --title yt-tracks -e "$self" --run "$target"
+            ;;
+        kitty)
+            exec kitty --class "$app_id" --title yt-tracks -o tab_bar_style=hidden "$self" --run "$target"
+            ;;
+        wezterm)
+            exec wezterm --config enable_tab_bar=false start --class "$app_id" -- "$self" --run "$target"
+            ;;
+        foot)
+            exec foot --app-id="$app_id" --title=yt-tracks "$self" --run "$target"
+            ;;
+    esac
+}
+
+for term in ghostty alacritty kitty wezterm foot; do
+    if can_use_term "$term" && has_native "$term"; then
+        launch_term "$term"
+    fi
+done
+
+for term in ghostty alacritty kitty wezterm foot; do
+    if can_use_term "$term" && command -v "$term" >/dev/null 2>&1; then
+        launch_term "$term"
+    fi
+done
+
+if command -v konsole >/dev/null 2>&1; then
+    exec konsole --hide-menubar --hide-tabbar -e "$self" --run "$target"
+elif command -v xfce4-terminal >/dev/null 2>&1; then
+    exec xfce4-terminal --hide-menubar --hide-toolbar --title=yt-tracks -x "$self" --run "$target"
+elif command -v ptyxis >/dev/null 2>&1; then
+    exec ptyxis --title=yt-tracks -- "$self" --run "$target"
+elif command -v gnome-terminal >/dev/null 2>&1; then
+    exec gnome-terminal --hide-menubar --title=yt-tracks -- "$self" --run "$target"
+elif command -v kgx >/dev/null 2>&1; then
+    exec kgx -- "$self" --run "$target"
+elif command -v mate-terminal >/dev/null 2>&1; then
+    exec mate-terminal --hide-menubar -x "$self" --run "$target"
+elif command -v qterminal >/dev/null 2>&1; then
+    exec qterminal -e "$self" --run "$target"
+elif command -v cosmic-term >/dev/null 2>&1; then
+    exec cosmic-term -e "$self" --run "$target"
+elif command -v xdg-terminal-exec >/dev/null 2>&1; then
+    exec xdg-terminal-exec "$self" --run "$target"
+elif command -v x-terminal-emulator >/dev/null 2>&1; then
+    exec x-terminal-emulator -e "$self" --run "$target"
+elif command -v xterm >/dev/null 2>&1; then
+    exec xterm -class "$app_id" -title yt-tracks -e "$self" --run "$target"
+elif [ -t 0 ] && [ -t 1 ]; then
+    exec "$self" --run "$target"
+else
+    echo "yt-tracks: no supported terminal emulator found" >&2
+    exit 1
+fi

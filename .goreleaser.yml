@@ -60,6 +60,9 @@ archives:
       - src: assets/logo.ico
         dst: assets
         strip_parent: true
+      - src: assets/yt-tracks-launcher
+        dst: assets
+        strip_parent: true
 
 nfpms:
   - ids:
@@ -102,6 +105,10 @@ nfpms:
         dst: /usr/share/icons/hicolor/scalable/apps/yt-tracks.svg
         file_info:
           mode: 0644
+      - src: ./assets/yt-tracks-launcher
+        dst: /usr/share/yt-tracks/launcher
+        file_info:
+          mode: 0755
 
 checksum:
   name_template: "checksums.txt"

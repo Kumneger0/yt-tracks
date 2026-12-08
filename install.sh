@@ -120,7 +120,7 @@ chmod +x "$exe"
 
 rm "$archive"
 
-fetch_icon() {
+fetch_asset() {
     if [ -f "$bin_dir/assets/$1" ]; then
         cp "$bin_dir/assets/$1" "$2"
     else
@@ -148,9 +148,17 @@ install_desktop_icon() {
             apps_dir="$data_dir/applications"
             png_dir="$data_dir/icons/hicolor/256x256/apps"
             svg_dir="$data_dir/icons/hicolor/scalable/apps"
-            mkdir -p "$apps_dir" "$png_dir" "$svg_dir" || return 1
-            fetch_icon "logo.png" "$png_dir/yt-tracks.png" || return 1
-            fetch_icon "logo.svg" "$svg_dir/yt-tracks.svg" || return 1
+            mkdir -p "$apps_dir" "$png_dir" "$svg_dir" "$yt_tracks_dir" || return 1
+            fetch_asset "logo.png" "$png_dir/yt-tracks.png" || return 1
+            fetch_asset "logo.svg" "$svg_dir/yt-tracks.svg" || return 1
+            tmp_launcher=$(mktemp "$yt_tracks_dir/.launcher.XXXXXX") || return 1
+            if ! fetch_asset "yt-tracks-launcher" "$tmp_launcher" || \
+               ! chmod 755 "$tmp_launcher" || \
+               ! mv -f "$tmp_launcher" "$yt_tracks_dir/launcher"; then
+                rm -f "$tmp_launcher"
+                return 1
+            fi
+            desktop_launcher=$(format_desktop_exec "$yt_tracks_dir/launcher") || return 1
             desktop_exec=$(format_desktop_exec "$exe") || return 1
             desktop_try_exec=$(printf '%s' "$exe" | sed 's/\\/\\\\/g') || return 1
             {
@@ -161,14 +169,15 @@ Name=yt-tracks
 GenericName=Music Player
 Comment=Terminal YouTube Music client
 EOF
-                printf '%s %s\n' 'Exec=sh -c "export YT_TRACKS_BIN=\\"\\$1\\"; case \\"\\$(basename \\"\\${SHELL:-/bin/sh}\\")\\" in bash|zsh|fish) exec \\"\\$SHELL\\" -l -i -c '\''exec \\"\\$YT_TRACKS_BIN\\"'\'' ;; *) exec \\"\\$1\\" ;; esac" _' "$desktop_exec"
+                printf 'Exec=%s %s\n' "$desktop_launcher" "$desktop_exec"
                 printf 'TryExec=%s\n' "$desktop_try_exec"
                 cat << 'EOF'
 Icon=yt-tracks
-Terminal=true
+Terminal=false
 Type=Application
-Categories=Audio;Music;Player;AudioVideo;ConsoleOnly;
+Categories=Audio;Music;Player;AudioVideo;
 Keywords=music;youtube;ytmusic;audio;player;terminal;tui;
+StartupWMClass=dev.kumneger.yt-tracks
 StartupNotify=false
 EOF
             } > "$apps_dir/yt-tracks.desktop" || return 1
@@ -183,7 +192,7 @@ EOF
             mkdir -p "$macos_dir" "$resources_dir" || return 1
             tmp_dir=$(mktemp -d) || return 1
             icon_name="yt-tracks.png"
-            fetch_icon "logo.png" "$tmp_dir/logo.png" || { rm -rf "$tmp_dir"; return 1; }
+            fetch_asset "logo.png" "$tmp_dir/logo.png" || { rm -rf "$tmp_dir"; return 1; }
             if command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
                 iconset_dir="$tmp_dir/yt-tracks.iconset"
                 mkdir -p "$iconset_dir" && \
@@ -247,7 +256,7 @@ EOF
             [ -x "$lsregister" ] && "$lsregister" -f "$app_dir" >/dev/null 2>&1 || true
             ;;
         MINGW*|MSYS*|CYGWIN*)
-            fetch_icon "logo.ico" "$yt_tracks_dir/yt-tracks.ico" || return 1
+            fetch_asset "logo.ico" "$yt_tracks_dir/yt-tracks.ico" || return 1
             if command -v powershell.exe >/dev/null 2>&1; then
                 win_exe="$exe"
                 win_ico="$yt_tracks_dir/yt-tracks.ico"
