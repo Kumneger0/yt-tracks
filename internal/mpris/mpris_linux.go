@@ -45,6 +45,7 @@ var mediaPlayer2 = map[string]*prop.Prop{
 	"CanRaise":            newProp(false),
 	"HasTrackList":        newProp(false),
 	"Identity":            newProp("yt-tracks"),
+	"DesktopEntry":        newProp("yt-tracks"),
 	"SupportedUriSchemes": newProp([]string{}),
 	"SupportedMimeTypes":  newProp([]string{}),
 }
