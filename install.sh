@@ -128,6 +128,19 @@ fetch_icon() {
     fi
 }
 
+format_desktop_exec() {
+    desktop_path=$(printf '%s' "$1" | sed 's/%/%%/g')
+    case "$desktop_path" in
+        *[[:space:]\"\'\\\>\<\~\|\&\;\$\*\?\#\(\)\`]*)
+            escaped_exec=$(printf '%s' "$desktop_path" | sed 's/\\/\\\\/g; s/"/\\"/g; s/\$/\\$/g; s/`/\\`/g')
+            printf '"%s"\n' "$escaped_exec"
+            ;;
+        *)
+            printf '%s\n' "$desktop_path"
+            ;;
+    esac
+}
+
 install_desktop_icon() {
     case "$OS" in
         Linux)
@@ -135,16 +148,17 @@ install_desktop_icon() {
             apps_dir="$data_dir/applications"
             png_dir="$data_dir/icons/hicolor/256x256/apps"
             svg_dir="$data_dir/icons/hicolor/scalable/apps"
-            mkdir -p "$apps_dir" "$png_dir" "$svg_dir"
-            fetch_icon "logo.png" "$png_dir/yt-tracks.png"
-            fetch_icon "logo.svg" "$svg_dir/yt-tracks.svg"
-            cat > "$apps_dir/yt-tracks.desktop" << EOF
+            mkdir -p "$apps_dir" "$png_dir" "$svg_dir" || return 1
+            fetch_icon "logo.png" "$png_dir/yt-tracks.png" || return 1
+            fetch_icon "logo.svg" "$svg_dir/yt-tracks.svg" || return 1
+            desktop_exec=$(format_desktop_exec "$exe") || return 1
+            cat > "$apps_dir/yt-tracks.desktop" << EOF || return 1
 [Desktop Entry]
 Version=1.0
 Name=yt-tracks
 GenericName=Music Player
 Comment=Terminal YouTube Music client
-Exec=$exe
+Exec=$desktop_exec
 TryExec=$exe
 Icon=yt-tracks
 Terminal=true
@@ -153,7 +167,7 @@ Categories=Audio;Music;Player;AudioVideo;ConsoleOnly;
 Keywords=music;youtube;ytmusic;audio;player;terminal;tui;
 StartupNotify=false
 EOF
-            chmod 644 "$apps_dir/yt-tracks.desktop" "$png_dir/yt-tracks.png" "$svg_dir/yt-tracks.svg"
+            chmod 644 "$apps_dir/yt-tracks.desktop" "$png_dir/yt-tracks.png" "$svg_dir/yt-tracks.svg" || return 1
             command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps_dir" >/dev/null 2>&1 || true
             command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t "$data_dir/icons/hicolor" >/dev/null 2>&1 || true
             ;;
@@ -161,36 +175,42 @@ EOF
             app_dir="$HOME/Applications/yt-tracks.app"
             macos_dir="$app_dir/Contents/MacOS"
             resources_dir="$app_dir/Contents/Resources"
-            mkdir -p "$macos_dir" "$resources_dir"
-            tmp_dir=$(mktemp -d)
+            mkdir -p "$macos_dir" "$resources_dir" || return 1
+            tmp_dir=$(mktemp -d) || return 1
             icon_name="yt-tracks.png"
-            if fetch_icon "logo.png" "$tmp_dir/logo.png"; then
-                if command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
-                    iconset_dir="$tmp_dir/yt-tracks.iconset"
-                    mkdir -p "$iconset_dir"
-                    sips -z 16 16 "$tmp_dir/logo.png" --out "$iconset_dir/icon_16x16.png" >/dev/null 2>&1 && \
-                    sips -z 32 32 "$tmp_dir/logo.png" --out "$iconset_dir/icon_16x16@2x.png" >/dev/null 2>&1 && \
-                    sips -z 32 32 "$tmp_dir/logo.png" --out "$iconset_dir/icon_32x32.png" >/dev/null 2>&1 && \
-                    sips -z 64 64 "$tmp_dir/logo.png" --out "$iconset_dir/icon_32x32@2x.png" >/dev/null 2>&1 && \
-                    sips -z 128 128 "$tmp_dir/logo.png" --out "$iconset_dir/icon_128x128.png" >/dev/null 2>&1 && \
-                    sips -z 256 256 "$tmp_dir/logo.png" --out "$iconset_dir/icon_128x128@2x.png" >/dev/null 2>&1 && \
-                    sips -z 256 256 "$tmp_dir/logo.png" --out "$iconset_dir/icon_256x256.png" >/dev/null 2>&1 && \
-                    iconutil -c icns "$iconset_dir" -o "$resources_dir/yt-tracks.icns" >/dev/null 2>&1 && \
-                    icon_name="yt-tracks"
-                fi
-                if [ "$icon_name" = "yt-tracks.png" ]; then
-                    cp "$tmp_dir/logo.png" "$resources_dir/yt-tracks.png"
-                fi
+            fetch_icon "logo.png" "$tmp_dir/logo.png" || { rm -rf "$tmp_dir"; return 1; }
+            if command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
+                iconset_dir="$tmp_dir/yt-tracks.iconset"
+                mkdir -p "$iconset_dir" && \
+                sips -z 16 16 "$tmp_dir/logo.png" --out "$iconset_dir/icon_16x16.png" >/dev/null 2>&1 && \
+                sips -z 32 32 "$tmp_dir/logo.png" --out "$iconset_dir/icon_16x16@2x.png" >/dev/null 2>&1 && \
+                sips -z 32 32 "$tmp_dir/logo.png" --out "$iconset_dir/icon_32x32.png" >/dev/null 2>&1 && \
+                sips -z 64 64 "$tmp_dir/logo.png" --out "$iconset_dir/icon_32x32@2x.png" >/dev/null 2>&1 && \
+                sips -z 128 128 "$tmp_dir/logo.png" --out "$iconset_dir/icon_128x128.png" >/dev/null 2>&1 && \
+                sips -z 256 256 "$tmp_dir/logo.png" --out "$iconset_dir/icon_128x128@2x.png" >/dev/null 2>&1 && \
+                sips -z 256 256 "$tmp_dir/logo.png" --out "$iconset_dir/icon_256x256.png" >/dev/null 2>&1 && \
+                iconutil -c icns "$iconset_dir" -o "$resources_dir/yt-tracks.icns" >/dev/null 2>&1 && \
+                icon_name="yt-tracks"
+            fi
+            if [ "$icon_name" = "yt-tracks.png" ]; then
+                cp "$tmp_dir/logo.png" "$resources_dir/yt-tracks.png" || { rm -rf "$tmp_dir"; return 1; }
             fi
             rm -rf "$tmp_dir"
-            escaped_exe=$(printf '%s' "$exe" | sed "s/'/'\\\\''/g; s/\\\\/\\\\\\\\/g; s/\"/\\\\\"/g")
-            cat > "$macos_dir/yt-tracks-launcher" << EOF
-#!/bin/sh
-set -e
-osascript -e 'tell application "Terminal"' -e 'activate' -e 'do script "'"'$escaped_exe'"'"' -e 'end tell'
+            shell_exe=$(printf '%s' "$exe" | sed "s/'/'\\\\''/g") || return 1
+            {
+                printf '#!/bin/sh\nset -e\nosascript - '\''%s'\'' << '\''APPLESCRIPT'\''\n' "$shell_exe"
+                cat << 'EOF'
+on run argv
+  tell application "Terminal"
+    activate
+    do script (quoted form of (item 1 of argv))
+  end tell
+end run
+APPLESCRIPT
 EOF
-            chmod +x "$macos_dir/yt-tracks-launcher"
-            cat > "$app_dir/Contents/Info.plist" << EOF
+            } > "$macos_dir/yt-tracks-launcher" || return 1
+            chmod +x "$macos_dir/yt-tracks-launcher" || return 1
+            cat > "$app_dir/Contents/Info.plist" << EOF || return 1
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -222,7 +242,7 @@ EOF
             [ -x "$lsregister" ] && "$lsregister" -f "$app_dir" >/dev/null 2>&1 || true
             ;;
         MINGW*|MSYS*|CYGWIN*)
-            fetch_icon "logo.ico" "$yt_tracks_dir/yt-tracks.ico"
+            fetch_icon "logo.ico" "$yt_tracks_dir/yt-tracks.ico" || return 1
             if command -v powershell.exe >/dev/null 2>&1; then
                 win_exe="$exe"
                 win_ico="$yt_tracks_dir/yt-tracks.ico"

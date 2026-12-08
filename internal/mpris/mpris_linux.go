@@ -41,11 +41,16 @@ func getPlayer() map[string]*prop.Prop {
 }
 
 var mediaPlayer2 = map[string]*prop.Prop{
-	"CanQuit":             newProp(false),
-	"CanRaise":            newProp(false),
-	"HasTrackList":        newProp(false),
-	"Identity":            newProp("yt-tracks"),
-	"DesktopEntry":        newProp("yt-tracks"),
+	"CanQuit":      newProp(false),
+	"CanRaise":     newProp(false),
+	"HasTrackList": newProp(false),
+	"Identity":     newProp("yt-tracks"),
+	"DesktopEntry": {
+		Value:    "yt-tracks",
+		Writable: false,
+		Emit:     prop.EmitTrue,
+		Callback: nil,
+	},
 	"SupportedUriSchemes": newProp([]string{}),
 	"SupportedMimeTypes":  newProp([]string{}),
 }
