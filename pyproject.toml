@@ -12,7 +12,7 @@ dependencies = [
     "connectrpc>=0.13.0",
     "protobuf==7.36.2",
     "python-dotenv>=1.2.2",
-    "uvicorn==0.55.0",
+    "uvicorn==0.56.0",
     "ytmusicapi>=1.12.2",
 ]
 
