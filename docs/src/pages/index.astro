@@ -190,16 +190,13 @@ const description = "A fast, keyboard-driven terminal user interface client for 
       </div>
 
       <p class="text-sm sm:text-base text-terminal-muted mb-4 leading-relaxed">
-        Extract and verify the embedded local backend (or let it extract automatically on first run — no Python installation or first-run downloads required), authenticate with your browser cookies, and launch the client:
+        Authenticate with your browser cookies and launch the client:
       </p>
       <div class="relative">
-        <pre class="bg-terminal-surface border border-terminal-border rounded-xl p-4 sm:p-5 pr-14 sm:pr-16 text-sm font-mono text-terminal-text overflow-x-auto"><code id="cmd-quickstart"># 1. (Optional) Extract &amp; verify the local backend runtime in advance
-yt-tracks setup
-
-# 2. Extract session cookies automatically from installed browser (chrome, firefox, safari)
+        <pre class="bg-terminal-surface border border-terminal-border rounded-xl p-4 sm:p-5 pr-14 sm:pr-16 text-sm font-mono text-terminal-text overflow-x-auto"><code id="cmd-quickstart"># 1. Extract session cookies automatically from installed browser (chrome, firefox, safari)
 yt-tracks extract-cookies
 
-# 3. Launch the client
+# 2. Launch the client
 yt-tracks</code></pre>
         <CopyButton targetId="cmd-quickstart" label="Copy Quick Start commands" tipSide="top" class="absolute top-3 right-3" />
       </div>
@@ -243,15 +240,6 @@ yt-tracks</code></pre>
             <tr class="hover:bg-terminal-surface/50 transition-colors">
               <td class="px-5 py-3.5 font-mono text-terminal-accent whitespace-nowrap">
                 <div class="inline-flex items-center gap-2.5">
-                  <code id="cmd-cli-setup">yt-tracks setup</code>
-                  <CopyButton targetId="cmd-cli-setup" label="Copy yt-tracks setup command" tipSide="right" />
-                </div>
-              </td>
-              <td class="px-5 py-3.5">Extract and verify the embedded local backend runtime in advance (also available via <code class="bg-terminal-surface border border-terminal-border text-terminal-accent px-1.5 py-0.5 rounded font-mono text-xs">--setup</code>).</td>
-            </tr>
-            <tr class="hover:bg-terminal-surface/50 transition-colors">
-              <td class="px-5 py-3.5 font-mono text-terminal-accent whitespace-nowrap">
-                <div class="inline-flex items-center gap-2.5">
                   <code id="cmd-cli-extract-cookies">yt-tracks extract-cookies</code>
                   <CopyButton targetId="cmd-cli-extract-cookies" label="Copy yt-tracks extract-cookies command" tipSide="right" />
                 </div>
@@ -291,10 +279,6 @@ yt-tracks</code></pre>
               </tr>
             </thead>
             <tbody class="divide-y divide-terminal-border text-terminal-muted">
-              <tr class="hover:bg-terminal-surface/50 transition-colors">
-                <td class="px-5 py-3.5 font-mono text-terminal-accent whitespace-nowrap">--setup</td>
-                <td class="px-5 py-3.5">Extract and verify the embedded local backend runtime without starting the TUI.</td>
-              </tr>
               <tr class="hover:bg-terminal-surface/50 transition-colors">
                 <td class="px-5 py-3.5 font-mono text-terminal-accent whitespace-nowrap">-d, --debug-dir &lt;path&gt;</td>
                 <td class="px-5 py-3.5">Override the directory used for <code class="bg-terminal-surface border border-terminal-border text-terminal-accent px-1 py-0.5 rounded font-mono text-xs">yt-tracks.log</code>, <code class="bg-terminal-surface border border-terminal-border text-terminal-accent px-1 py-0.5 rounded font-mono text-xs">yt-dlp-error.log</code>, and <code class="bg-terminal-surface border border-terminal-border text-terminal-accent px-1 py-0.5 rounded font-mono text-xs">ffstderr.log</code>.</td>
