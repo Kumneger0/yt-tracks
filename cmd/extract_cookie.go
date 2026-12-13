@@ -101,9 +101,12 @@ func newExtractCookieCmd() *cobra.Command {
 		Long:         `Extract YouTube Music authentication cookies from supported browsers, verify via API, and store locally.`,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := context.Background()
+			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background()
+			}
 
-			appBackend, err := backend.StartEmbedded(context.Background())
+			appBackend, err := backend.StartEmbedded(ctx)
 			if err != nil {
 				return fmt.Errorf("failed to start local backend: %w", err)
 			}
@@ -122,9 +125,12 @@ func newExtractCookieCmd() *cobra.Command {
 				}
 
 				client := ytMusicClient.GetYtMusicClient(appBackend.URL())
-				rpcCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cancel()
+				rpcCtx, rpcCancel := context.WithCancel(ctx)
 				resp, err := client.Login(rpcCtx, &musicpb.LoginRequest{AuthJson: jsonStr})
+				rpcCancel()
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				if err != nil || !resp.Authenticated {
 					continue
 				}

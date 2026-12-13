@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 
 	"connectrpc.com/connect"
 	"github.com/kumneger0/yt-tracks/gen/genconnect"
@@ -38,6 +37,16 @@ func newAuthInterceptor() connect.UnaryInterceptorFunc {
 	}
 }
 
+func newHTTPClient(cleanAddr string) *http.Client {
+	httpClient := &http.Client{}
+	if strings.HasPrefix(cleanAddr, "https://") {
+		httpClient.Transport = &http.Transport{
+			TLSClientConfig: &tls.Config{},
+		}
+	}
+	return httpClient
+}
+
 func GetYtMusicClient(addr string) genconnect.MusicServiceClient {
 	cleanAddr := strings.TrimSpace(addr)
 	if !strings.HasPrefix(cleanAddr, "http://") && !strings.HasPrefix(cleanAddr, "https://") {
@@ -48,14 +57,7 @@ func GetYtMusicClient(addr string) genconnect.MusicServiceClient {
 		}
 	}
 
-	httpClient := &http.Client{
-		Timeout: 30 * time.Second,
-	}
-	if strings.HasPrefix(cleanAddr, "https://") {
-		httpClient.Transport = &http.Transport{
-			TLSClientConfig: &tls.Config{},
-		}
-	}
+	httpClient := newHTTPClient(cleanAddr)
 
 	client := genconnect.NewMusicServiceClient(
 		httpClient,

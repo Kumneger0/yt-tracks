@@ -37,8 +37,8 @@ var (
 		"speech":      {},
 		"information": {},
 	}
-	defaultDirectoryClient = &http.Client{Timeout: 6 * time.Second}
-	defaultClickClient     = &http.Client{Timeout: 3 * time.Second}
+	defaultDirectoryClient = &http.Client{Timeout: 30 * time.Second}
+	defaultClickClient     = &http.Client{Timeout: 10 * time.Second}
 )
 
 type rawDirectoryStation struct {

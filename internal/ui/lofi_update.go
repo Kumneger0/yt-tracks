@@ -14,9 +14,14 @@ import (
 	"go.dalton.dog/bubbleup"
 )
 
+const (
+	lofiDirectoryTimeout = 30 * time.Second
+	lofiClickTimeout     = 10 * time.Second
+)
+
 func fetchLofiDirectoryCmd() tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), lofiDirectoryTimeout)
 		defer cancel()
 		streams, err := lofi.FetchDirectory(ctx)
 		if err != nil {
@@ -35,7 +40,7 @@ func reportStationClickCmd(stationUUID string) tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), lofiClickTimeout)
 		defer cancel()
 		lofi.ReportStationClick(ctx, stationUUID)
 		return nil

@@ -3,7 +3,9 @@ package youtube
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -233,5 +235,80 @@ func TestBuildYtDlpFallbackArgs(t *testing.T) {
 	cookieIdx := slices.Index(args, "--cookies")
 	if cookieIdx == -1 || cookieIdx+1 >= len(args) || args[cookieIdx+1] != "/path/to/cookie.txt" {
 		t.Errorf("expected fallback args to contain --cookies flag, got %v", args)
+	}
+}
+
+func TestHelperYtDlpProcess(t *testing.T) {
+	if os.Getenv("GO_WANT_HELPER_PROCESS") != "1" {
+		return
+	}
+	if os.Getenv("YT_DLP_HELPER_MODE") == "fail" {
+		os.Exit(1)
+	}
+	fmt.Print(`{"url":"https://example.com/audio.webm","duration":123,"http_headers":{"User-Agent":"test"}}`)
+	os.Exit(0)
+}
+
+func TestGetStreamURLAndDuration_NoDeadlineOnPrimaryOrFallback(t *testing.T) {
+	origExec := execYtDlpCommand
+	t.Cleanup(func() {
+		execYtDlpCommand = origExec
+	})
+
+	var calls int
+	var deadlines []bool
+	execYtDlpCommand = func(execCtx context.Context, _ string, _ ...string) (*exec.Cmd, error) {
+		calls++
+		_, hasDeadline := execCtx.Deadline()
+		deadlines = append(deadlines, hasDeadline)
+
+		mode := "ok"
+		if calls == 1 {
+			mode = "fail"
+		}
+		cmd := exec.CommandContext(execCtx, os.Args[0], "-test.run=TestHelperYtDlpProcess")
+		cmd.Env = append(os.Environ(), "GO_WANT_HELPER_PROCESS=1", "YT_DLP_HELPER_MODE="+mode)
+		return cmd, nil
+	}
+
+	result, err := GetStreamURLAndDuration(context.Background(), "vid123", "yt-dlp")
+	if err != nil {
+		t.Fatalf("GetStreamURLAndDuration returned unexpected error: %v", err)
+	}
+	if result == nil || result.URL != "https://example.com/audio.webm" {
+		t.Fatalf("unexpected stream result: %+v", result)
+	}
+	if calls != 2 {
+		t.Fatalf("expected 2 yt-dlp invocations (primary + fallback), got %d", calls)
+	}
+	for idx, hasDeadline := range deadlines {
+		if hasDeadline {
+			t.Fatalf("expected no deadline on invocation %d", idx+1)
+		}
+	}
+}
+
+func TestGetStreamURLAndDuration_CanceledSkipsFallback(t *testing.T) {
+	origExec := execYtDlpCommand
+	t.Cleanup(func() {
+		execYtDlpCommand = origExec
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var calls int
+	execYtDlpCommand = func(execCtx context.Context, _ string, _ ...string) (*exec.Cmd, error) {
+		calls++
+		cancel()
+		cmd := exec.CommandContext(execCtx, os.Args[0], "-test.run=TestHelperYtDlpProcess")
+		cmd.Env = append(os.Environ(), "GO_WANT_HELPER_PROCESS=1", "YT_DLP_HELPER_MODE=fail")
+		return cmd, nil
+	}
+
+	_, err := GetStreamURLAndDuration(ctx, "vid123", "yt-dlp")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("expected fallback to be skipped after cancellation (1 call), got %d", calls)
 	}
 }

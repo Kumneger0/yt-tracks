@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	"connectrpc.com/connect"
 	"github.com/charmbracelet/bubbles/list"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -24,13 +27,35 @@ import (
 )
 
 const (
-	keyTab          = "tab"
-	keyShiftTab     = "shift+tab"
-	keyEnter        = "enter"
-	keyDown         = "down"
-	keyCtrlC        = "ctrl+c"
-	noLyricsLiveMsg = "Lyrics are not available for live lofi streams."
+	keyTab              = "tab"
+	keyShiftTab         = "shift+tab"
+	keyEnter            = "enter"
+	keyDown             = "down"
+	keyCtrlC            = "ctrl+c"
+	noLyricsLiveMsg     = "Lyrics are not available for live lofi streams."
+	lrclibTimeout       = 15 * time.Second
+	timeoutErrorMessage = "Request timed out. Please check your connection and try again."
 )
+
+func formatUserError(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, os.ErrDeadlineExceeded) ||
+		connect.CodeOf(err) == connect.CodeDeadlineExceeded {
+		return timeoutErrorMessage
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return timeoutErrorMessage
+	}
+	lowerErr := strings.ToLower(err.Error())
+	if strings.Contains(lowerErr, "context deadline exceeded") || strings.Contains(lowerErr, "deadline_exceeded") {
+		return timeoutErrorMessage
+	}
+	return err.Error()
+}
 
 type MusicMetadata struct {
 	artistName []string
@@ -280,7 +305,7 @@ func (m Model) handleUpdatePlaylistMessage(msg types.UpdatePlaylistMsg) (tea.Mod
 	}
 	if msg.Err != nil {
 		m.IsOnPagination = false
-		alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, msg.Err.Error())
+		alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
 		return m, alertCmd
 	}
 	dims := CalculateLayoutDimensions(&m)
@@ -293,7 +318,7 @@ func (m Model) handleUpdatePlaylistMessage(msg types.UpdatePlaylistMsg) (tea.Mod
 func (m Model) handleSearchAndDownloadMusicMessage(msg types.SearchAndDownloadMusicMsg) (tea.Model, tea.Cmd) {
 	if msg.Err != nil {
 		slog.Error(msg.Err.Error())
-		alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, msg.Err.Error())
+		alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
 		return m, alertCmd
 	}
 	if msg.Player == nil {
@@ -376,7 +401,7 @@ func (m Model) handleNextTrackMessage(msg types.NextTrackMsg) (tea.Model, tea.Cm
 			return m, nil
 		}
 		slog.Error(msg.Err.Error())
-		alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, msg.Err.Error())
+		alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
 		return m, alertCmd
 	}
 
@@ -413,7 +438,7 @@ func (m Model) handleGetLibraryMessage(msg types.GetLibraryMsg) (tea.Model, tea.
 			return m, nil
 		}
 		slog.Error(msg.Err.Error())
-		alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, msg.Err.Error())
+		alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
 		return m, alertCmd
 	}
 	if msg.Result == nil {
@@ -454,12 +479,7 @@ func (m Model) handleGetLibraryMessage(msg types.GetLibraryMsg) (tea.Model, tea.
 func (m Model) handlePlaylistDetailMessage(msg types.PlaylistDetailMsg) (tea.Model, tea.Cmd) {
 	if msg.Err != nil {
 		slog.Error(msg.Err.Error())
-		alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, msg.Err.Error())
-		return m, alertCmd
-	}
-	if msg.Err != nil {
-		slog.Error(msg.Err.Error())
-		alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, msg.Err.Error())
+		alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
 		return m, alertCmd
 	}
 	if msg.Playlist == nil {
@@ -508,7 +528,7 @@ func (m Model) handleUpdateHomePageContentMessage(msg types.UpdateHomePageConten
 func (m Model) handleSearchResultMessage(msg types.SearchResultMsg) (tea.Model, tea.Cmd) {
 	var alertCmd tea.Cmd
 	if msg.Err != nil {
-		alertCmd = m.Alert.NewAlertCmd(bubbleup.ErrorKey, msg.Err.Error())
+		alertCmd = m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
 		return m, alertCmd
 	}
 	if msg.Result == nil {
@@ -531,7 +551,7 @@ func (m Model) handleHomePageResponseMessage(msg types.HomePageResponseMsg) (tea
 			return m, nil
 		}
 		slog.Error(msg.Err.Error())
-		alertCmd = m.Alert.NewAlertCmd(bubbleup.ErrorKey, msg.Err.Error())
+		alertCmd = m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
 		return m, alertCmd
 	}
 	m.HomePageData = msg.Response
@@ -558,7 +578,7 @@ func (m Model) handleHomePageResponseMessage(msg types.HomePageResponseMsg) (tea
 func (m Model) handleRelatedSongsMessage(msg types.RelatedSongsMsg) (tea.Model, tea.Cmd) {
 	if msg.Err != nil {
 		slog.Error(msg.Err.Error())
-		alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, msg.Err.Error())
+		alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
 		return m, alertCmd
 	}
 	if msg.Related == nil || len(msg.Related.Sections) == 0 {
@@ -591,9 +611,13 @@ func (m Model) handleRelatedSongsMessage(msg types.RelatedSongsMsg) (tea.Model, 
 
 func (m Model) handleLyricsMessage(msg types.LyricsMsg) (tea.Model, tea.Cmd) {
 	if msg.Err != nil {
-		alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, msg.Err.Error())
+		if errors.Is(msg.Err, context.Canceled) {
+			return m, nil
+		}
+		formattedErr := formatUserError(msg.Err)
+		alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, formattedErr)
 		slog.Error(msg.Err.Error())
-		m.LyricsView.SetContent(msg.Err.Error())
+		m.LyricsView.SetContent(formattedErr)
 		return m, alertCmd
 	}
 	if msg.LyricsResponse == nil || (msg.LyricsResponse.Lyrics == "" && len(msg.LyricsResponse.Lines) == 0) {
@@ -677,7 +701,7 @@ func (m Model) handlePlaylistMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleLofiDirectoryLoaded(msg)
 	case types.WatchPlaylistItemsMsg:
 		if msg.Err != nil {
-			alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, msg.Err.Error())
+			alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
 			return m, alertCmd
 		}
 		if msg.WatchPlaylistItems == nil {
@@ -731,7 +755,7 @@ func (m Model) handlePlaylistMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 			alertCmd := m.Alert.NewAlertCmd(bubbleup.InfoKey, "Playlist created successfully!")
 			return m, alertCmd
 		} else if msg.Err != nil {
-			alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, msg.Err.Error())
+			alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
 			return m, alertCmd
 		}
 		return m, nil
@@ -742,7 +766,7 @@ func (m Model) handlePlaylistMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 			alertCmd := m.Alert.NewAlertCmd(bubbleup.InfoKey, fmt.Sprintf("Added \"%s\" to %s", msg.TrackTitle, msg.PlaylistName))
 			return m, alertCmd
 		} else if msg.Err != nil {
-			alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, msg.Err.Error())
+			alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
 			return m, alertCmd
 		}
 		return m, nil
@@ -753,7 +777,7 @@ func (m Model) handlePlaylistMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 			alertCmd := m.Alert.NewAlertCmd(bubbleup.InfoKey, fmt.Sprintf("Removed \"%s\" from %s", msg.TrackTitle, msg.PlaylistName))
 			return m, alertCmd
 		} else if msg.Err != nil {
-			alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, msg.Err.Error())
+			alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
 			return m, alertCmd
 		}
 		return m, nil
@@ -783,7 +807,7 @@ func (m Model) handleSearchMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case types.CheckUserSavedTrackResponseMsg:
 		if msg.Err != nil {
 			slog.Error(msg.Err.Error())
-			alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, msg.Err.Error())
+			alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
 			return m, alertCmd
 		}
 		m.SelectedTrack.isLiked = msg.Saved
@@ -797,7 +821,7 @@ func (m Model) handleSearchMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleHomePageResponseMessage(msg)
 	case types.LikeUnlikeTrackResponseMsg:
 		if msg.Err != nil {
-			alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, msg.Err.Error())
+			alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
 			return m, alertCmd
 		}
 		if m.SelectedTrack != nil && m.SelectedTrack.Track != nil && m.SelectedTrack.Track.VideoId == msg.TrackID {
@@ -1020,6 +1044,7 @@ func (m Model) handleActionKey(key string) (Model, tea.Cmd) {
 	case "ctrl+l":
 		if m.MainViewMode == LyricsMode {
 			m.MainViewMode = NormalMode
+			m.cancelLyrics()
 			return m, nil
 		}
 		return m.getMusicLyrics()
@@ -1062,6 +1087,7 @@ func (m Model) handleActionKey(key string) (Model, tea.Cmd) {
 			m.prefetchCancel()
 			m.prefetchCancel = nil
 		}
+		m.cancelLyrics()
 		if m.PlayerProcess != nil {
 			err := m.PlayerProcess.Close()
 			if err != nil {
@@ -1252,7 +1278,15 @@ type lrclibQuery struct {
 	durationSec int32
 }
 
+func (m *Model) cancelLyrics() {
+	if m.lyricsCancel != nil {
+		m.lyricsCancel()
+		m.lyricsCancel = nil
+	}
+}
+
 func (m Model) getMusicLyrics() (Model, tea.Cmd) {
+	m.cancelLyrics()
 	m.MainViewMode = LyricsMode
 	m.FocusedOn = MainView
 	if m.SelectedTrack == nil || m.SelectedTrack.Track == nil {
@@ -1276,16 +1310,20 @@ func (m Model) getMusicLyrics() (Model, tea.Cmd) {
 	}
 
 	ytClient := m.YtMusicClient
+	lyricsCtx, cancel := context.WithCancel(context.Background())
+	m.lyricsCancel = cancel
 
 	lyricsCmd := func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
 		var backendResp *musicpb.GetLyricsResponse
-		lyricsResponse, err := ytClient.GetLyrics(ctx, &musicpb.GetLyricsRequest{
+		lyricsResponse, err := ytClient.GetLyrics(lyricsCtx, &musicpb.GetLyricsRequest{
 			VideoId:    query.videoID,
 			Timestamps: true,
 		})
+		if lyricsCtx.Err() != nil {
+			return nil
+		}
 		if err == nil && lyricsResponse != nil {
 			backendResp = lyricsResponse
 		}
@@ -1298,7 +1336,10 @@ func (m Model) getMusicLyrics() (Model, tea.Cmd) {
 			return types.LyricsMsg{LyricsResponse: backendResp}
 		}
 
-		lrclibResp := fetchLrclib(ctx, query)
+		lrclibResp := fetchLrclib(lyricsCtx, query)
+		if lyricsCtx.Err() != nil {
+			return nil
+		}
 
 		if lrclibResp != nil && lrclibResp.SyncedLyrics != "" {
 			lines := parseSyncedLyrics(lrclibResp.SyncedLyrics)
@@ -1350,7 +1391,7 @@ func fetchLrclib(ctx context.Context, query lrclibQuery) *lrclibResponse {
 		params.Add("duration", strconv.FormatInt(int64(query.durationSec), 10))
 	}
 
-	reqCtx, reqCancel := context.WithTimeout(ctx, 5*time.Second)
+	reqCtx, reqCancel := context.WithTimeout(ctx, lrclibTimeout)
 	defer reqCancel()
 
 	req, err := http.NewRequestWithContext(reqCtx, "GET", "https://lrclib.net/api/get?"+params.Encode(), nil)
@@ -2456,6 +2497,7 @@ func (m Model) PlaySelectedMusic(selectedMusic types.PlaylistTrackObject) (Model
 		m.prefetchCancel()
 		m.prefetchCancel = nil
 	}
+	m.cancelLyrics()
 	if m.PlayerProcess != nil {
 		err := m.PlayerProcess.Close()
 		if err != nil {
