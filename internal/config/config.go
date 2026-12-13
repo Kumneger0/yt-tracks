@@ -17,12 +17,19 @@ type YtDlpArgs struct {
 	Cookies            *string `json:"cookies"`
 }
 
+type LofiStream struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	URL         string `json:"url"`
+}
+
 type Config struct {
-	DebugDir      *string    `json:"debug-dir"`
-	CacheDisabled bool       `json:"disable-cache"`
-	CacheDir      *string    `json:"cache-dir"`
-	YtDlpArgs     *YtDlpArgs `json:"yt-dlp-args"`
-	SkipOnNoMatch bool       `json:"skip-on-no-match"`
+	DebugDir      *string      `json:"debug-dir"`
+	CacheDisabled bool         `json:"disable-cache"`
+	CacheDir      *string      `json:"cache-dir"`
+	YtDlpArgs     *YtDlpArgs   `json:"yt-dlp-args"`
+	SkipOnNoMatch bool         `json:"skip-on-no-match"`
+	LofiStreams   []LofiStream `json:"lofi-streams"`
 }
 
 var userConfigDir = os.UserConfigDir

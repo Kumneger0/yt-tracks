@@ -3,6 +3,7 @@ package ui
 import (
 	"bytes"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/bubbles/list"
 	musicpb "github.com/kumneger0/yt-tracks/gen"
@@ -66,11 +67,11 @@ func TestExtractItemDisplayInfo(t *testing.T) {
 		{
 			name: "SidebarItem",
 			item: types.SidebarItem{
-				Name: "Library",
+				Name: TitleLibrary,
 				Icon: "🔖",
 			},
 			wantIcon:     "🔖",
-			wantTitle:    "Library",
+			wantTitle:    TitleLibrary,
 			wantSubtitle: "",
 		},
 		{
@@ -115,7 +116,7 @@ func TestIsItemSelected(t *testing.T) {
 		},
 	}
 
-	model := list.New([]list.Item{types.SidebarItem{Name: titleHome}}, delegate, 20, 10)
+	model := list.New([]list.Item{types.SidebarItem{Name: TitleHome}}, delegate, 20, 10)
 	model.Title = "yt-tracks"
 
 	assert.True(t, isItemSelected(delegate, model, 0))
@@ -135,11 +136,88 @@ func TestCustomDelegate_Render(t *testing.T) {
 		},
 	}
 
-	model := list.New([]list.Item{types.SidebarItem{Name: titleHome, Icon: "⌂"}}, delegate, 30, 10)
+	model := list.New([]list.Item{types.SidebarItem{Name: TitleHome, Icon: "⌂"}}, delegate, 30, 10)
 	model.Title = "yt-tracks"
 
 	var buf bytes.Buffer
-	delegate.Render(&buf, model, 0, types.SidebarItem{Name: titleHome, Icon: "⌂"})
+	delegate.Render(&buf, model, 0, types.SidebarItem{Name: TitleHome, Icon: "⌂"})
 	assert.NotEmpty(t, buf.String())
-	assert.Contains(t, buf.String(), titleHome)
+	assert.Contains(t, buf.String(), TitleHome)
+}
+
+const (
+	testBoxLofiTitle = "Box Lofi"
+	testLofi247ID    = "lofi-24-7"
+	testLofi247Name  = "Lofi 24/7"
+)
+
+func TestRenderNowPlaying_LiveVsTrack(t *testing.T) {
+	liveModel := &Model{
+		Width: 80,
+		SelectedTrack: &SelectedTrack{
+			PlaylistTrackObject: types.PlaylistTrackObject{
+				Track: &musicpb.Song{
+					VideoId: "lofi:box-lofi",
+					Title:   testBoxLofiTitle,
+					Artists: []*musicpb.Artist{{Name: "Study beats"}},
+				},
+				IsLive: true,
+			},
+		},
+	}
+	liveOut := renderNowPlaying(liveModel, 75*time.Second, 0)
+	assert.Contains(t, liveOut, "LIVE")
+	assert.Contains(t, liveOut, "01:15")
+	assert.NotContains(t, liveOut, UnlikedIcon)
+	assert.NotContains(t, liveOut, LikedIcon)
+
+	songModel := &Model{
+		Width: 80,
+		SelectedTrack: &SelectedTrack{
+			PlaylistTrackObject: types.PlaylistTrackObject{
+				Track: &musicpb.Song{
+					VideoId:         "vid1",
+					Title:           "Normal Track",
+					DurationSeconds: 180,
+				},
+			},
+		},
+	}
+	songOut := renderNowPlaying(songModel, 30*time.Second, 180*time.Second)
+	assert.Contains(t, songOut, "00:30 / 03:00")
+	assert.Contains(t, songOut, UnlikedIcon)
+	assert.NotContains(t, songOut, "LIVE")
+}
+
+func TestExtractItemDisplayInfo_LofiStreamPopularity(t *testing.T) {
+	t.Parallel()
+
+	popular := types.LofiStreamItem{
+		ID:          testLofi247ID,
+		Name:        testLofi247Name,
+		Description: "chillout, lofi",
+		Votes:       1361,
+		Bitrate:     128,
+	}
+	icon, title, subtitle := extractItemDisplayInfo(popular, nil)
+	assert.Equal(t, LofiIcon, icon)
+	assert.Equal(t, testLofi247Name, title)
+	assert.Equal(t, "★ 1.4k · 128k · chillout, lofi", subtitle)
+
+	custom := types.LofiStreamItem{
+		ID:          "custom-study",
+		Name:        "Study Radio",
+		Description: "Custom beats",
+		IsCustom:    true,
+	}
+	_, _, customSub := extractItemDisplayInfo(custom, nil)
+	assert.Equal(t, "★ Custom · Custom beats", customSub)
+
+	curated := types.LofiStreamItem{
+		ID:          "box-lofi",
+		Name:        testBoxLofiTitle,
+		Description: "Study beats",
+	}
+	_, _, curatedSub := extractItemDisplayInfo(curated, nil)
+	assert.Equal(t, "Curated · Study beats", curatedSub)
 }

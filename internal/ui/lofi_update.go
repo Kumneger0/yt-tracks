@@ -1,0 +1,251 @@
+package ui
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/bubbles/list"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/kumneger0/yt-tracks/internal/lofi"
+	"github.com/kumneger0/yt-tracks/internal/types"
+	"go.dalton.dog/bubbleup"
+)
+
+func fetchLofiDirectoryCmd() tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		streams, err := lofi.FetchDirectory(ctx)
+		if err != nil {
+			return types.LofiDirectoryLoadedMsg{Err: err}
+		}
+		items := make([]types.LofiStreamItem, 0, len(streams))
+		for _, stream := range streams {
+			items = append(items, lofi.ToStreamItem(stream))
+		}
+		return types.LofiDirectoryLoadedMsg{Items: items}
+	}
+}
+
+func reportStationClickCmd(stationUUID string) tea.Cmd {
+	if strings.TrimSpace(stationUUID) == "" {
+		return nil
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		lofi.ReportStationClick(ctx, stationUUID)
+		return nil
+	}
+}
+
+func lofiTrackFromItem(item types.LofiStreamItem) types.PlaylistTrackObject {
+	return lofi.ToPlaylistTrack(lofi.FromStreamItem(item))
+}
+
+func (m Model) currentLofiStreams() []lofi.Stream {
+	directory := make([]lofi.Stream, 0, len(m.LofiDirectoryStreams))
+	for _, item := range m.LofiDirectoryStreams {
+		directory = append(directory, lofi.FromStreamItem(item))
+	}
+	return lofi.AllStreamsWithCustom(m.CustomLofiStreams, directory)
+}
+
+func buildLofiContextTracks(streams []lofi.Stream) []*types.PlaylistTrackObject {
+	contextTracks := make([]*types.PlaylistTrackObject, 0, len(streams))
+	for _, stream := range streams {
+		track := lofi.ToPlaylistTrack(stream)
+		contextTracks = append(contextTracks, &track)
+	}
+	return contextTracks
+}
+
+func (m *Model) applyLofiStreamList(streams []lofi.Stream, preserveSelection bool) []*types.PlaylistTrackObject {
+	var selectedID string
+	if preserveSelection {
+		if current, ok := m.SelectedPlayListItems.SelectedItem().(types.LofiStreamItem); ok {
+			selectedID = current.ID
+		}
+	}
+
+	items := make([]list.Item, 0, len(streams))
+	selectedIdx := 0
+	for idx, stream := range streams {
+		items = append(items, lofi.ToStreamItem(stream))
+		if selectedID != "" && stream.ID == selectedID {
+			selectedIdx = idx
+		}
+	}
+	contextTracks := buildLofiContextTracks(streams)
+
+	if m.NormalViewKind == NormalViewLofi {
+		m.SelectedPlayListItems.SetItems(items)
+	} else {
+		dims := CalculateLayoutDimensions(m)
+		m.SelectedPlayListItems = list.New(items, CustomDelegate{Model: m}, dims.MainWidth, dims.ContentHeight-4)
+		m.SelectedPlayListItems.SetShowTitle(false)
+		removeListDefaults(&m.SelectedPlayListItems)
+		m.SelectedPlayListItems.Title = LofiStreamTitle
+		m.NormalViewKind = NormalViewLofi
+	}
+
+	if len(items) > 0 {
+		m.SelectedPlayListItems.Select(selectedIdx)
+	}
+
+	if m.PlaybackContextKind == PlaybackContextLofi {
+		activeIdx := m.PlaylistContextIndex
+		if m.SelectedTrack != nil && m.SelectedTrack.Track != nil {
+			for idx, track := range contextTracks {
+				if track.Track != nil && track.Track.VideoId == m.SelectedTrack.Track.VideoId {
+					activeIdx = idx
+					break
+				}
+			}
+		}
+		m.setLofiPlaybackContext(contextTracks, activeIdx)
+	}
+
+	return contextTracks
+}
+
+func (m Model) playLofiStream(stream lofi.Stream, contextTracks []*types.PlaylistTrackObject, selectedIdx int) (Model, tea.Cmd) {
+	if len(contextTracks) > 0 && selectedIdx >= 0 && selectedIdx < len(contextTracks) {
+		if m.NormalViewKind == NormalViewLofi {
+			m.SelectedPlayListItems.Select(selectedIdx)
+		}
+		m.setLofiPlaybackContext(contextTracks, selectedIdx)
+	}
+
+	chosenTrack := lofi.ToPlaylistTrack(stream)
+	appendToPlayHistory(&m, &chosenTrack)
+	m.PlayHistoryIndex = len(m.PlayHistory) - 1
+
+	model, playCmd := m.PlaySelectedMusic(chosenTrack)
+	m = model
+	if stream.StationUUID != "" {
+		return m, tea.Batch(playCmd, reportStationClickCmd(stream.StationUUID))
+	}
+	return m, playCmd
+}
+
+func (m Model) playMatchedLofiStream(streams []lofi.Stream, contextTracks []*types.PlaylistTrackObject, query string) (Model, tea.Cmd) {
+	if len(streams) == 0 {
+		return m, nil
+	}
+
+	var cmds []tea.Cmd
+	selectedIdx, matched := lofi.MatchStream(streams, query)
+	if !matched {
+		selectedIdx = 0
+		if strings.TrimSpace(query) != "" {
+			cmds = append(cmds, m.Alert.NewAlertCmd(bubbleup.InfoKey, fmt.Sprintf("Station %q not found; playing %s", query, streams[0].Name)))
+		}
+	}
+
+	var playCmd tea.Cmd
+	m, playCmd = m.playLofiStream(streams[selectedIdx], contextTracks, selectedIdx)
+	cmds = append(cmds, playCmd)
+	return m, tea.Batch(cmds...)
+}
+
+func (m Model) enterLofiStreamView() (Model, []lofi.Stream, []*types.PlaylistTrackObject, []tea.Cmd) {
+	if m.navigationCancel != nil {
+		m.navigationCancel()
+		m.navigationCancel = nil
+	}
+
+	streams := m.currentLofiStreams()
+	contextTracks := m.applyLofiStreamList(streams, false)
+	m.BreadcrumbItems = []types.Breadcrumb{{Name: LofiStreamTitle, Icon: LofiIcon}}
+	m.IsSearchLoading = false
+	m.PaginationInfo = nil
+	m.IsOnPagination = false
+	m.MainViewMode = NormalMode
+	m.NormalViewKind = NormalViewLofi
+	m.FocusedOn = MainView
+	updateDelegate(&m)
+
+	var cmds []tea.Cmd
+	if !m.LofiDirectoryLoaded {
+		cmds = append(cmds, fetchLofiDirectoryCmd())
+	}
+	return m, streams, contextTracks, cmds
+}
+
+func (m Model) openLofiStreamView() (Model, tea.Cmd) {
+	m, _, _, cmds := m.enterLofiStreamView()
+	return m, tea.Batch(cmds...)
+}
+
+func (m Model) startLofiStream(stationQuery string) (Model, tea.Cmd) {
+	m, streams, contextTracks, cmds := m.enterLofiStreamView()
+	if len(contextTracks) == 0 {
+		return m, tea.Batch(cmds...)
+	}
+
+	trimmedQuery := strings.TrimSpace(stationQuery)
+	if _, matched := lofi.MatchStream(streams, stationQuery); !matched && trimmedQuery != "" && !m.LofiDirectoryLoaded {
+		m.PendingLofiStation = stationQuery
+		return m, tea.Batch(cmds...)
+	}
+
+	var playCmd tea.Cmd
+	m, playCmd = m.playMatchedLofiStream(streams, contextTracks, stationQuery)
+	cmds = append(cmds, playCmd)
+	return m, tea.Batch(cmds...)
+}
+
+func (m Model) handleLofiDirectoryLoaded(msg types.LofiDirectoryLoadedMsg) (Model, tea.Cmd) {
+	m.LofiDirectoryLoaded = true
+	if msg.Err != nil {
+		slog.Warn("failed to load lofi radio directory", "err", msg.Err)
+	} else {
+		m.LofiDirectoryStreams = msg.Items
+	}
+
+	streams := m.currentLofiStreams()
+	var contextTracks []*types.PlaylistTrackObject
+	isViewingLofi := m.MainViewMode == NormalMode && m.NormalViewKind == NormalViewLofi
+	if isViewingLofi {
+		contextTracks = m.applyLofiStreamList(streams, true)
+		updateDelegate(&m)
+	} else if m.PlaybackContextKind == PlaybackContextLofi {
+		contextTracks = buildLofiContextTracks(streams)
+		m.setLofiPlaybackContext(contextTracks, m.PlaylistContextIndex)
+	}
+
+	pending := m.PendingLofiStation
+	m.PendingLofiStation = ""
+	if pending == "" || len(streams) == 0 {
+		return m, nil
+	}
+
+	if len(contextTracks) == 0 {
+		contextTracks = buildLofiContextTracks(streams)
+	}
+
+	return m.playMatchedLofiStream(streams, contextTracks, pending)
+}
+
+func (m Model) handleLofiStreamItemEnter(selectedItem types.LofiStreamItem) (Model, tea.Cmd) {
+	items := m.SelectedPlayListItems.Items()
+	streams := make([]lofi.Stream, 0, len(items))
+	selectedIdx := -1
+	for _, listItem := range items {
+		streamItem, ok := listItem.(types.LofiStreamItem)
+		if !ok {
+			continue
+		}
+		if streamItem.ID == selectedItem.ID && streamItem.URL == selectedItem.URL {
+			selectedIdx = len(streams)
+		}
+		streams = append(streams, lofi.FromStreamItem(streamItem))
+	}
+
+	contextTracks := buildLofiContextTracks(streams)
+	return m.playLofiStream(lofi.FromStreamItem(selectedItem), contextTracks, selectedIdx)
+}

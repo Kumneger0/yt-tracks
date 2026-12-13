@@ -18,6 +18,7 @@ import (
 	"github.com/godbus/dbus/v5/prop"
 	musicpb "github.com/kumneger0/yt-tracks/gen"
 	"github.com/kumneger0/yt-tracks/gen/genconnect"
+	"github.com/kumneger0/yt-tracks/internal/lofi"
 	"github.com/kumneger0/yt-tracks/internal/queue"
 	"github.com/kumneger0/yt-tracks/internal/types"
 	"github.com/kumneger0/yt-tracks/internal/youtube"
@@ -50,11 +51,31 @@ const (
 	HomePageContentView
 )
 
+const (
+	TitleHome       = "Home"
+	TitleLibrary    = "Library"
+	LofiStreamTitle = "Lofi Stream"
+)
+
 type RightColumnMode string
 
 const (
 	RightColumnQueue   RightColumnMode = "RIGHT_COLUMN_QUEUE"
 	RightColumnRelated RightColumnMode = "RIGHT_COLUMN_RELATED"
+)
+
+type NormalViewKind int
+
+const (
+	NormalViewDefault NormalViewKind = iota
+	NormalViewLofi
+)
+
+type PlaybackContextKind int
+
+const (
+	PlaybackContextDefault PlaybackContextKind = iota
+	PlaybackContextLofi
 )
 
 type SelectedTrack struct {
@@ -91,6 +112,7 @@ type Model struct {
 	QueueList            list.Model
 	PlaybackContext      []*types.PlaylistTrackObject
 	PlaybackContextName  string
+	PlaybackContextKind  PlaybackContextKind
 	PendingContextName   string
 	PlaylistContextIndex int
 	PlayHistory          []*types.PlaylistTrackObject
@@ -109,6 +131,13 @@ type Model struct {
 	RelatedList          list.Model
 	RightColumnMode      RightColumnMode
 	CurrentLyrics        *musicpb.GetLyricsResponse
+	NormalViewKind       NormalViewKind
+	StartInLofiMode      bool
+	InitialLofiStation   string
+	CustomLofiStreams    []lofi.Stream
+	LofiDirectoryStreams []types.LofiStreamItem
+	LofiDirectoryLoaded  bool
+	PendingLofiStation   string
 }
 
 type Instance struct {
@@ -117,6 +146,14 @@ type Instance struct {
 }
 
 func (m Model) Init() tea.Cmd {
+	if m.StartInLofiMode {
+		stationQuery := m.InitialLofiStation
+		startLofiCmd := func() tea.Msg {
+			return types.StartLofiStreamMsg{StationQuery: stationQuery}
+		}
+		return tea.Batch(m.Alert.Init(), startLofiCmd, tea.SetWindowTitle("yt-tracks"))
+	}
+
 	homePageFeed := func() tea.Msg {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -279,7 +316,13 @@ func (m *Model) UpdateListDimensions() {
 func (m *Model) SetPlaybackContext(tracks []*types.PlaylistTrackObject, name string, currentIndex int) {
 	m.PlaybackContext = tracks
 	m.PlaybackContextName = name
+	m.PlaybackContextKind = PlaybackContextDefault
 	m.PlaylistContextIndex = currentIndex
+}
+
+func (m *Model) setLofiPlaybackContext(tracks []*types.PlaylistTrackObject, currentIndex int) {
+	m.SetPlaybackContext(tracks, LofiStreamTitle, currentIndex)
+	m.PlaybackContextKind = PlaybackContextLofi
 }
 
 func (m *Model) SyncQueueList() tea.Cmd {

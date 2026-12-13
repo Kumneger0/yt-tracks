@@ -155,3 +155,23 @@ func (p PodcastItem) FilterValue() string {
 	}
 	return p.Podcast.Title + " (podcast)"
 }
+
+type LofiStreamItem struct {
+	ID          string
+	Name        string
+	Description string
+	URL         string
+	Votes       int
+	ClickCount  int
+	Bitrate     int
+	Codec       string
+	StationUUID string
+	IsCustom    bool
+}
+
+func (l LofiStreamItem) FilterValue() string {
+	if l.Description == "" {
+		return l.Name
+	}
+	return l.Name + " " + l.Description
+}

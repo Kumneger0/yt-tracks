@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -1112,5 +1113,242 @@ func TestResolveTrackArtURL(t *testing.T) {
 				t.Fatalf("resolveTrackArtURL() = %q, want %q", got, testCase.expected)
 			}
 		})
+	}
+}
+
+func TestSidebarEnter_OpensLofiStream(t *testing.T) {
+	t.Parallel()
+
+	model := newTestModel()
+	model.SideBarList.SetItems([]list.Item{
+		types.SidebarItem{Name: TitleHome, Icon: HomeIcon},
+		types.SidebarItem{Name: TitleLibrary, Icon: BookmarkIcon},
+		types.SidebarItem{Name: LofiStreamTitle, Icon: LofiIcon},
+	})
+	model.SideBarList.Select(2)
+
+	updated, _ := model.handleSidebarEnter()
+	if updated.MainViewMode != NormalMode {
+		t.Fatalf("MainViewMode = %v, want %v", updated.MainViewMode, NormalMode)
+	}
+	if updated.NormalViewKind != NormalViewLofi {
+		t.Fatalf("NormalViewKind = %v, want %v", updated.NormalViewKind, NormalViewLofi)
+	}
+	if updated.FocusedOn != MainView {
+		t.Fatalf("FocusedOn = %v, want %v", updated.FocusedOn, MainView)
+	}
+	if updated.SelectedPlayListItems.Title != LofiStreamTitle {
+		t.Fatalf("SelectedPlayListItems.Title = %q, want %q", updated.SelectedPlayListItems.Title, LofiStreamTitle)
+	}
+	if len(updated.SelectedPlayListItems.Items()) == 0 {
+		t.Fatal("expected Lofi Stream list to be populated")
+	}
+}
+
+func TestStartLofiStreamMsg_PlaysLiveStream(t *testing.T) {
+	t.Parallel()
+
+	model := newTestModel()
+	res, _ := model.Update(types.StartLofiStreamMsg{StationQuery: "nightwave"})
+	updated := res.(Model)
+
+	if updated.MainViewMode != NormalMode {
+		t.Fatalf("MainViewMode = %v, want %v", updated.MainViewMode, NormalMode)
+	}
+	if updated.SelectedTrack == nil || updated.SelectedTrack.Track == nil {
+		t.Fatal("expected SelectedTrack to be set")
+	}
+	if !updated.SelectedTrack.IsLive {
+		t.Fatal("expected SelectedTrack.IsLive to be true")
+	}
+	if updated.SelectedTrack.DirectURL == "" {
+		t.Fatal("expected SelectedTrack.DirectURL to be non-empty")
+	}
+	if updated.SelectedTrack.Track.Title != "Nightwave Plaza" {
+		t.Fatalf("SelectedTrack Title = %q, want %q", updated.SelectedTrack.Track.Title, "Nightwave Plaza")
+	}
+}
+
+func TestLiveStream_SkipsLikeAndPlaylistManagement(t *testing.T) {
+	t.Parallel()
+
+	model := newTestModel()
+	model.FocusedOn = Player
+	model.SelectedTrack = &SelectedTrack{
+		PlaylistTrackObject: types.PlaylistTrackObject{
+			Track: &musicpb.Song{
+				VideoId: "lofi:box-lofi",
+				Title:   testBoxLofiTitle,
+			},
+			IsLive:    true,
+			DirectURL: "https://play.streamafrica.net/lofiradio",
+		},
+	}
+
+	_, likeCmd := model.handleLikeTrack()
+	if likeCmd != nil {
+		t.Fatalf("expected nil cmd from handleLikeTrack on live stream, got %v", likeCmd)
+	}
+
+	trackID, trackTitle := model.getCurrentSelectedTrack()
+	if trackID != "" || trackTitle != "" {
+		t.Fatalf("expected empty selected track for live stream, got (%q, %q)", trackID, trackTitle)
+	}
+
+	lyricsModel, lyricsCmd := model.getMusicLyrics()
+	if lyricsCmd != nil {
+		t.Fatalf("expected nil cmd from getMusicLyrics on live stream, got %v", lyricsCmd)
+	}
+	if lyricsModel.MainViewMode != LyricsMode {
+		t.Fatalf("MainViewMode = %v, want %v", lyricsModel.MainViewMode, LyricsMode)
+	}
+
+	model.MainViewMode = LyricsMode
+	model.LyricsView.Width = 80
+	model.LyricsView.Height = 20
+	playModel, playCmd := model.PlaySelectedMusic(model.SelectedTrack.PlaylistTrackObject)
+	if playCmd == nil {
+		t.Fatal("expected playback cmd from PlaySelectedMusic")
+	}
+	if !strings.Contains(playModel.LyricsView.View(), noLyricsLiveMsg) {
+		t.Fatalf("expected live no-lyrics message in LyricsView, got %q", playModel.LyricsView.View())
+	}
+}
+
+func TestHandleLofiStreamItemEnter_SetsContextAndPlays(t *testing.T) {
+	t.Parallel()
+
+	model := newTestModel()
+	model, _ = model.openLofiStreamView()
+	items := model.SelectedPlayListItems.Items()
+	if len(items) < 2 {
+		t.Fatalf("expected at least 2 lofi streams, got %d", len(items))
+	}
+	chosen, ok := items[1].(types.LofiStreamItem)
+	if !ok {
+		t.Fatalf("expected LofiStreamItem, got %T", items[1])
+	}
+
+	updated, cmd := model.handleLofiStreamItemEnter(chosen)
+	if cmd == nil {
+		t.Fatal("expected non-nil cmd when starting lofi stream")
+	}
+	if updated.PlaybackContextKind != PlaybackContextLofi {
+		t.Fatalf("PlaybackContextKind = %v, want %v", updated.PlaybackContextKind, PlaybackContextLofi)
+	}
+	if updated.PlaylistContextIndex != 1 {
+		t.Fatalf("PlaylistContextIndex = %d, want 1", updated.PlaylistContextIndex)
+	}
+	if updated.SelectedTrack == nil || updated.SelectedTrack.Track == nil || updated.SelectedTrack.Track.Title != chosen.Name {
+		t.Fatalf("unexpected SelectedTrack: %+v", updated.SelectedTrack)
+	}
+}
+
+func TestHandleLofiDirectoryLoaded_UpdatesListAndPreservesSelection(t *testing.T) {
+	t.Parallel()
+
+	model := newTestModel()
+	model, _ = model.openLofiStreamView()
+	model.SelectedPlayListItems.Select(2)
+	selectedBefore, isLofiItem := model.SelectedPlayListItems.SelectedItem().(types.LofiStreamItem)
+	if !isLofiItem {
+		t.Fatal("expected selected item to be LofiStreamItem")
+	}
+
+	res, _ := model.Update(types.LofiDirectoryLoadedMsg{
+		Items: []types.LofiStreamItem{
+			{
+				ID:          testLofi247ID,
+				Name:        testLofi247Name,
+				Description: "chillout, lofi",
+				URL:         "https://example.com/lofi247.mp3",
+				Votes:       1361,
+				Bitrate:     128,
+			},
+		},
+	})
+	updated := res.(Model)
+
+	if !updated.LofiDirectoryLoaded {
+		t.Fatal("expected LofiDirectoryLoaded to be true")
+	}
+	if updated.SelectedPlayListItems.Title != LofiStreamTitle {
+		t.Fatalf("Title = %q, want %q", updated.SelectedPlayListItems.Title, LofiStreamTitle)
+	}
+	first, firstOk := updated.SelectedPlayListItems.Items()[0].(types.LofiStreamItem)
+	if !firstOk || first.Name != testLofi247Name || first.Votes != 1361 {
+		t.Fatalf("expected top popular directory station first, got %+v", updated.SelectedPlayListItems.Items()[0])
+	}
+	selectedAfter, afterOk := updated.SelectedPlayListItems.SelectedItem().(types.LofiStreamItem)
+	if !afterOk || selectedAfter.ID != selectedBefore.ID {
+		t.Fatalf("expected selection %q preserved, got %+v", selectedBefore.ID, selectedAfter)
+	}
+}
+
+func TestHandleLofiDirectoryLoaded_DoesNotClobberOtherViews(t *testing.T) {
+	t.Parallel()
+
+	model := newTestModel()
+	model.MainViewMode = HomePageMode
+	model.SelectedPlayListItems.Title = "My Playlist"
+
+	res, _ := model.Update(types.LofiDirectoryLoadedMsg{
+		Items: []types.LofiStreamItem{
+			{
+				ID:   testLofi247ID,
+				Name: testLofi247Name,
+				URL:  "https://example.com/lofi247.mp3",
+			},
+		},
+	})
+	updated := res.(Model)
+
+	if updated.MainViewMode != HomePageMode {
+		t.Fatalf("MainViewMode = %v, want %v", updated.MainViewMode, HomePageMode)
+	}
+	if updated.SelectedPlayListItems.Title != "My Playlist" {
+		t.Fatalf("SelectedPlayListItems.Title = %q, want %q", updated.SelectedPlayListItems.Title, "My Playlist")
+	}
+}
+
+func TestStartLofiStreamMsg_WaitsForDirectoryAndResolvesPendingStation(t *testing.T) {
+	t.Parallel()
+
+	model := newTestModel()
+	res, cmd := model.Update(types.StartLofiStreamMsg{StationQuery: "reyfm"})
+	waiting := res.(Model)
+
+	if cmd == nil {
+		t.Fatal("expected background directory fetch cmd when station is not in defaults")
+	}
+	if waiting.PendingLofiStation != "reyfm" {
+		t.Fatalf("PendingLofiStation = %q, want %q", waiting.PendingLofiStation, "reyfm")
+	}
+	if waiting.SelectedTrack != nil {
+		t.Fatal("expected playback to wait for directory before falling back")
+	}
+
+	resAfter, _ := waiting.Update(types.LofiDirectoryLoadedMsg{
+		Items: []types.LofiStreamItem{
+			{
+				ID:          "reyfm-lofi",
+				Name:        "REYFM #LOFI",
+				Description: "chill, lofi",
+				URL:         "https://listen.reyfm.de/lofi_320kbps.mp3",
+				Votes:       421,
+				Bitrate:     320,
+			},
+		},
+	})
+	playing := resAfter.(Model)
+
+	if playing.PendingLofiStation != "" {
+		t.Fatalf("expected PendingLofiStation to clear, got %q", playing.PendingLofiStation)
+	}
+	if playing.SelectedTrack == nil || playing.SelectedTrack.Track == nil {
+		t.Fatal("expected SelectedTrack to be populated after directory load")
+	}
+	if playing.SelectedTrack.Track.Title != "REYFM #LOFI" {
+		t.Fatalf("SelectedTrack Title = %q, want %q", playing.SelectedTrack.Track.Title, "REYFM #LOFI")
 	}
 }

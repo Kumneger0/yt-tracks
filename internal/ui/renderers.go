@@ -11,6 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	musicpb "github.com/kumneger0/yt-tracks/gen"
+	"github.com/kumneger0/yt-tracks/internal/lofi"
 	"github.com/kumneger0/yt-tracks/internal/types"
 )
 
@@ -190,6 +191,9 @@ func extractItemDisplayInfo(item list.Item, selectedTrack *SelectedTrack) (icon,
 		}
 	case types.PlaylistTrackObject:
 		icon = SongIcon
+		if item.IsLive {
+			icon = LofiIcon
+		}
 		if item.Track != nil {
 			title = item.Track.Title
 			if selectedTrack != nil && selectedTrack.Track != nil &&
@@ -197,6 +201,14 @@ func extractItemDisplayInfo(item list.Item, selectedTrack *SelectedTrack) (icon,
 				title += " (current)"
 			}
 			subtitle = formatArtistNames(item.Track.Artists)
+		}
+	case types.LofiStreamItem:
+		icon = LofiIcon
+		title = item.Name
+		subtitle = lofi.FormatStreamSubtitle(item)
+		if selectedTrack != nil && selectedTrack.Track != nil &&
+			selectedTrack.Track.VideoId == lofi.VideoIDPrefix+item.ID {
+			title += " (live)"
 		}
 	case types.SidebarItem:
 		icon = item.Icon
@@ -359,6 +371,19 @@ func renderNowPlaying(model *Model, currentPosition, totalDuration time.Duration
 		fmt.Sprintf("%s %s", playIcon, trackName),
 	)
 	artistInfo := dimStyle.Render(fmt.Sprintf(" — %s", artistName))
+	if selectedTrack.IsLive {
+		filled := lipgloss.NewStyle().Foreground(progressFilled).Render(strings.Repeat("━", max(barWidth, 0)))
+		liveBadge := lipgloss.NewStyle().Foreground(lipgloss.Color("#F87171")).Bold(true).Render("  ● LIVE")
+		elapsedInfo := dimStyle.Render("  " + formatTime(currentPosition))
+		return fmt.Sprintf("%s%s%s%s\n%s\n",
+			trackInfo,
+			artistInfo,
+			liveBadge,
+			elapsedInfo,
+			filled,
+		)
+	}
+
 	timeInfo := dimStyle.Render(fmt.Sprintf("  %s / %s", formatTime(currentPosition), formatTime(totalDuration)))
 	likeInfo := lipgloss.NewStyle().Foreground(lipgloss.Color("#F87171")).Render(likedIndicator)
 

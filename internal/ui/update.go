@@ -24,12 +24,12 @@ import (
 )
 
 const (
-	keyTab      = "tab"
-	keyShiftTab = "shift+tab"
-	keyEnter    = "enter"
-	keyDown     = "down"
-	keyCtrlC    = "ctrl+c"
-	titleHome   = "Home"
+	keyTab          = "tab"
+	keyShiftTab     = "shift+tab"
+	keyEnter        = "enter"
+	keyDown         = "down"
+	keyCtrlC        = "ctrl+c"
+	noLyricsLiveMsg = "Lyrics are not available for live lofi streams."
 )
 
 type MusicMetadata struct {
@@ -213,7 +213,6 @@ func (m Model) handleRemoveFromPlaylistMessage(msg types.RemoveFromPlaylistMsg) 
 				},
 			},
 		})
-
 		if err != nil {
 			slog.Error(err.Error())
 			return types.RemoveFromPlaylistResponseMsg{
@@ -258,6 +257,7 @@ func (m Model) handleUpdatePlaylistMessage(msg types.UpdatePlaylistMsg) (tea.Mod
 			playListItemSongs = append(playListItemSongs, *item)
 		}
 		m.MainViewMode = NormalMode
+		m.NormalViewKind = NormalViewDefault
 		m.IsSearchLoading = false
 		var cmd tea.Cmd
 		if m.IsOnPagination {
@@ -314,27 +314,30 @@ func (m Model) handleSearchAndDownloadMusicMessage(msg types.SearchAndDownloadMu
 			slog.Error(err.Error())
 		}
 	}
-	likedCmd := func() tea.Msg {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		resp, err := m.YtMusicClient.CheckUserSavedTrack(ctx, &musicpb.CheckUserSavedTrackRequest{
-			VideoId: msg.VideoID,
-		})
-		if err != nil {
+	var likedCmd tea.Cmd
+	if m.SelectedTrack.IsYouTubeTrack() {
+		likedCmd = func() tea.Msg {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			resp, err := m.YtMusicClient.CheckUserSavedTrack(ctx, &musicpb.CheckUserSavedTrackRequest{
+				VideoId: msg.VideoID,
+			})
+			if err != nil {
+				return types.CheckUserSavedTrackResponseMsg{
+					Saved: false,
+					Err:   err,
+				}
+			}
 			return types.CheckUserSavedTrackResponseMsg{
-				Saved: false,
+				Saved: resp.IsSaved,
 				Err:   err,
 			}
-		}
-		return types.CheckUserSavedTrackResponseMsg{
-			Saved: resp.IsSaved,
-			Err:   err,
 		}
 	}
 
 	nextTrack := m.peekNextTrack()
 	var nextTrackStreamURLAndDurationCMD tea.Cmd
-	if nextTrack != nil && nextTrack.Track != nil && m.CoreDepsPath != nil {
+	if nextTrack != nil && nextTrack.IsYouTubeTrack() && m.CoreDepsPath != nil {
 		if m.prefetchCancel != nil {
 			m.prefetchCancel()
 			m.prefetchCancel = nil
@@ -438,10 +441,11 @@ func (m Model) handleGetLibraryMessage(msg types.GetLibraryMsg) (tea.Model, tea.
 	}
 	dims := CalculateLayoutDimensions(&m)
 	m.SelectedPlayListItems = list.New(items, CustomDelegate{Model: &m}, dims.MainWidth, dims.ContentHeight-4)
-	m.SelectedPlayListItems.Title = "Library"
+	m.SelectedPlayListItems.Title = TitleLibrary
 	m.SelectedPlayListItems.SetShowTitle(false)
 	removeListDefaults(&m.SelectedPlayListItems)
 	m.MainViewMode = NormalMode
+	m.NormalViewKind = NormalViewDefault
 	m.FocusedOn = MainView
 	updateDelegate(&m)
 	return m, nil
@@ -543,7 +547,7 @@ func (m Model) handleHomePageResponseMessage(msg types.HomePageResponseMsg) (tea
 	m.HomePageList = list.New(items, CustomDelegate{Model: &m}, dims.MainWidth, dims.ContentHeight-4)
 	m.HomePageList.SetShowTitle(false)
 	removeListDefaults(&m.HomePageList)
-	m.HomePageList.Title = titleHome
+	m.HomePageList.Title = TitleHome
 	m.HomePageViewMode = HomePageSectionView
 	m.MainViewMode = HomePageMode
 	m.FocusedOn = MainView
@@ -593,7 +597,6 @@ func (m Model) handleLyricsMessage(msg types.LyricsMsg) (tea.Model, tea.Cmd) {
 		return m, alertCmd
 	}
 	if msg.LyricsResponse == nil || (msg.LyricsResponse.Lyrics == "" && len(msg.LyricsResponse.Lines) == 0) {
-		noLyricsStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#71717A")).Italic(true)
 		m.LyricsView.SetContent(noLyricsStyle.Render("No lyrics found for this song."))
 		m.CurrentLyrics = nil
 		return m, nil
@@ -609,7 +612,7 @@ func isPlaylistMessage(msg tea.Msg) bool {
 	case types.WatchPlaylistItemsMsg, types.CreatePlaylistMsg, types.CreatePlaylistResponseMsg,
 		types.AddToPlaylistMsg, types.AddToPlaylistResponseMsg, types.RemoveFromPlaylistMsg,
 		types.RemoveFromPlaylistResponseMsg, types.UpdatePlaylistMsg, types.RelatedSongsMsg,
-		types.LyricsMsg:
+		types.LyricsMsg, types.StartLofiStreamMsg, types.LofiDirectoryLoadedMsg:
 		return true
 	default:
 		return false
@@ -668,6 +671,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m Model) handlePlaylistMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case types.StartLofiStreamMsg:
+		return m.startLofiStream(msg.StationQuery)
+	case types.LofiDirectoryLoadedMsg:
+		return m.handleLofiDirectoryLoaded(msg)
 	case types.WatchPlaylistItemsMsg:
 		if msg.Err != nil {
 			alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, msg.Err.Error())
@@ -691,6 +698,7 @@ func (m Model) handlePlaylistMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.PlaybackContext = append(m.PlaybackContext, &types.PlaylistTrackObject{Track: song})
 		}
 		m.PlaybackContextName = ""
+		m.PlaybackContextKind = PlaybackContextDefault
 		return m, m.SyncQueueList()
 	case types.CreatePlaylistMsg:
 		cmd := func() tea.Msg {
@@ -820,7 +828,7 @@ func (m Model) handlePlaybackMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.updateLyricsView()
 		}
 		totalDurationInSeconds := m.SelectedTrack.Track.DurationSeconds
-		if totalDurationInSeconds > 0 && (float64(totalDurationInSeconds)-m.PlayedSeconds) < 1 {
+		if !m.SelectedTrack.IsLive && totalDurationInSeconds > 0 && (float64(totalDurationInSeconds)-m.PlayedSeconds) < 1 {
 			model, cmd := m.handleMusicChange(true)
 			m = model
 			return m, cmd
@@ -1153,7 +1161,7 @@ func (m *Model) openPlaylistManagementModal() (Model, tea.Cmd) {
 }
 
 func (m *Model) handleLikeTrack() (Model, tea.Cmd) {
-	if m.SelectedTrack != nil && m.SelectedTrack.Track != nil {
+	if m.SelectedTrack != nil && m.SelectedTrack.IsYouTubeTrack() {
 		trackID := m.SelectedTrack.Track.VideoId
 		shouldRemove := m.SelectedTrack.isLiked
 		targetLikedState := !shouldRemove
@@ -1165,7 +1173,6 @@ func (m *Model) handleLikeTrack() (Model, tea.Cmd) {
 				VideoIds: []string{trackID},
 				IsRemove: shouldRemove,
 			})
-
 			if err != nil {
 				slog.Error(err.Error())
 			}
@@ -1249,8 +1256,11 @@ func (m Model) getMusicLyrics() (Model, tea.Cmd) {
 	m.MainViewMode = LyricsMode
 	m.FocusedOn = MainView
 	if m.SelectedTrack == nil || m.SelectedTrack.Track == nil {
-		noLyricsStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#71717A")).Italic(true)
 		m.LyricsView.SetContent(noLyricsStyle.Render("No track selected."))
+		return m, nil
+	}
+	if m.SelectedTrack.IsLive {
+		m.LyricsView.SetContent(noLyricsStyle.Render(noLyricsLiveMsg))
 		return m, nil
 	}
 
@@ -1516,7 +1526,6 @@ func (m *Model) updateLyricsView() {
 		}
 		m.LyricsView.SetContent(lyricsText)
 	default:
-		noLyricsStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#71717A")).Italic(true)
 		m.LyricsView.SetContent(noLyricsStyle.Render("No lyrics available for this song."))
 	}
 }
@@ -1658,6 +1667,9 @@ func extractTrackObject(item list.Item) *types.PlaylistTrackObject {
 				},
 			}
 		}
+	case types.LofiStreamItem:
+		track := lofiTrackFromItem(typedItem)
+		return &track
 	}
 	return nil
 }
@@ -1775,9 +1787,9 @@ func (m Model) handleSidebarEnter() (Model, tea.Cmd) {
 		return m, nil
 	}
 	m.BreadcrumbItems = []types.Breadcrumb{{Name: item.Name, Icon: item.Icon}}
-	itemName := strings.ToLower(strings.TrimSpace(item.Name))
+	itemName := strings.TrimSpace(item.Name)
 
-	if itemName == "home" {
+	if strings.EqualFold(itemName, TitleHome) {
 		if m.navigationCancel != nil {
 			m.navigationCancel()
 		}
@@ -1800,13 +1812,13 @@ func (m Model) handleSidebarEnter() (Model, tea.Cmd) {
 		return m, tea.Batch(SendLoadingCmd(), homePageFeed)
 	}
 
-	if itemName == "library" {
+	if strings.EqualFold(itemName, TitleLibrary) {
 		if m.navigationCancel != nil {
 			m.navigationCancel()
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		m.navigationCancel = cancel
-		m.PendingContextName = "Library"
+		m.PendingContextName = TitleLibrary
 		libraryCmd := func() tea.Msg {
 			library, err := m.YtMusicClient.GetLibrary(ctx, &musicpb.GetLibraryRequest{Limit: 100})
 			if ctx.Err() != nil {
@@ -1824,11 +1836,16 @@ func (m Model) handleSidebarEnter() (Model, tea.Cmd) {
 		return m, tea.Batch(SendLoadingCmd(), libraryCmd)
 	}
 
+	if strings.EqualFold(itemName, LofiStreamTitle) {
+		return m.openLofiStreamView()
+	}
+
 	return m, nil
 }
 
 func (m Model) navigateToDetailView(cmd tea.Cmd) (Model, tea.Cmd) {
 	m.MainViewMode = NormalMode
+	m.NormalViewKind = NormalViewDefault
 	m.FocusedOn = MainView
 	updateDelegate(&m)
 	return m, tea.Batch(cmd, SendLoadingCmd())
@@ -1857,6 +1874,7 @@ func appendToPlayHistory(model *Model, track *types.PlaylistTrackObject) {
 func (m Model) playStandaloneTrack(track types.PlaylistTrackObject) (Model, tea.Cmd) {
 	m.PlaybackContext = nil
 	m.PlaybackContextName = ""
+	m.PlaybackContextKind = PlaybackContextDefault
 	m.PlaylistContextIndex = 0
 
 	return m.PlaySelectedMusic(track)
@@ -2101,6 +2119,8 @@ func (m Model) handleSelectedMainViewItem(item any) (Model, tea.Cmd) {
 		return m.navigateToDetailView(m.getPlaylistItems(selectedItem.PodcastId))
 	case types.SongRelatedContentItem:
 		return m.handleRelatedContentItemEnter(selectedItem)
+	case types.LofiStreamItem:
+		return m.handleLofiStreamItemEnter(selectedItem)
 	default:
 		return m, nil
 	}
@@ -2287,7 +2307,6 @@ func (m Model) handleSearchBarEnter() (Model, tea.Cmd) {
 		searchResults, err := m.YtMusicClient.GetSearchResults(ctx, &musicpb.GetSearchResultsRequest{
 			Query: query,
 		})
-
 		if err != nil {
 			slog.Error(err.Error())
 			return types.SearchResultMsg{
@@ -2447,13 +2466,18 @@ func (m Model) PlaySelectedMusic(selectedMusic types.PlaylistTrackObject) (Model
 	m.CurrentLyrics = nil
 	m.LyricsView.SetContent("")
 
+	artURL := resolveTrackArtURL(selectedMusic.Track)
+	if selectedMusic.IsLive {
+		artURL = selectBestThumbnailURL(selectedMusic.Track.Thumbnails)
+	}
+
 	cmds = append(cmds, cmd)
 	metadata := getMusicMetadata(MusicMetadata{
 		artistName: artistNames,
 		length:     int64(selectedMusic.Track.DurationSeconds * 1000),
 		title:      selectedMusic.Track.Title,
 		albumName:  selectedMusic.Track.Album,
-		artURL:     resolveTrackArtURL(selectedMusic.Track),
+		artURL:     artURL,
 	})
 
 	if m.DBusConn != nil {
@@ -2581,12 +2605,19 @@ func SendLoadingCmd() tea.Cmd {
 	}
 }
 
+func selectableYouTubeTrack(track *types.PlaylistTrackObject) (string, string) {
+	if track == nil || !track.IsYouTubeTrack() {
+		return "", ""
+	}
+	return track.Track.VideoId, track.Track.Title
+}
+
 func (m Model) getCurrentSelectedTrack() (string, string) {
 	if m.FocusedOn == Player {
-		if m.SelectedTrack != nil && m.SelectedTrack.Track != nil {
-			return m.SelectedTrack.Track.VideoId, m.SelectedTrack.Track.Title
+		if m.SelectedTrack == nil {
+			return "", ""
 		}
-		return "", ""
+		return selectableYouTubeTrack(&m.SelectedTrack.PlaylistTrackObject)
 	}
 
 	listModel := getListItemForMusicToChoose(&m, m.FocusedOn)
@@ -2594,9 +2625,14 @@ func (m Model) getCurrentSelectedTrack() (string, string) {
 		selectedItem := listModel.SelectedItem()
 		if selectedItem != nil {
 			switch item := selectedItem.(type) {
+			case types.LofiStreamItem:
+				return "", ""
 			case types.PlaylistTrackObject:
-				if item.Track != nil && item.Track.VideoId != "" {
-					return item.Track.VideoId, item.Track.Title
+				if item.IsLive || item.DirectURL != "" {
+					return "", ""
+				}
+				if id, title := selectableYouTubeTrack(&item); id != "" {
+					return id, title
 				}
 			case types.SongItem:
 				if item.Song != nil && item.Song.VideoId != "" {
@@ -2618,8 +2654,8 @@ func (m Model) getCurrentSelectedTrack() (string, string) {
 		}
 	}
 
-	if m.SelectedTrack != nil && m.SelectedTrack.Track != nil {
-		return m.SelectedTrack.Track.VideoId, m.SelectedTrack.Track.Title
+	if m.SelectedTrack != nil {
+		return selectableYouTubeTrack(&m.SelectedTrack.PlaylistTrackObject)
 	}
 
 	return "", ""
