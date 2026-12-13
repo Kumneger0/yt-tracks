@@ -1120,6 +1120,115 @@ func TestUpdate_LyricsCancelOnExitLyricsMode(t *testing.T) {
 	}
 }
 
+func TestUpdate_LyricsMsg_PreservesCurrentViewMode(t *testing.T) {
+	model := newTestModel()
+	model.MainViewMode = NormalMode
+
+	res, _ := model.Update(types.LyricsMsg{
+		LyricsResponse: &musicpb.GetLyricsResponse{Lyrics: "hi"},
+	})
+	updated := res.(Model)
+
+	if updated.MainViewMode != NormalMode {
+		t.Fatalf("expected MainViewMode to remain NormalMode, got %v", updated.MainViewMode)
+	}
+}
+
+func TestUpdate_SidebarEnterCancelsLyrics(t *testing.T) {
+	targets := []string{TitleHome, TitleLibrary, LofiStreamTitle}
+
+	for _, target := range targets {
+		t.Run(target, func(t *testing.T) {
+			model := newTestModel()
+			model.MainViewMode = LyricsMode
+			model.SideBarList.SetItems([]list.Item{types.SidebarItem{Name: target}})
+			model.SideBarList.Select(0)
+
+			canceled := false
+			model.lyricsCancel = func() {
+				canceled = true
+			}
+
+			updated, _ := model.handleSidebarEnter()
+			if !canceled {
+				t.Fatalf("expected lyricsCancel to be called when navigating to %s", target)
+			}
+			if updated.lyricsCancel != nil {
+				t.Fatalf("expected lyricsCancel to be cleared after navigating to %s", target)
+			}
+		})
+	}
+}
+
+func TestUpdate_LoadHomePageMsg_SetsNavigationCancel(t *testing.T) {
+	model := newTestModel()
+
+	prevNavCanceled := false
+	model.navigationCancel = func() {
+		prevNavCanceled = true
+	}
+	prevLyricsCanceled := false
+	model.lyricsCancel = func() {
+		prevLyricsCanceled = true
+	}
+
+	res, _ := model.Update(types.LoadHomePageMsg{})
+	updated := res.(Model)
+
+	if !prevNavCanceled {
+		t.Fatal("expected previous navigationCancel to be called")
+	}
+	if !prevLyricsCanceled {
+		t.Fatal("expected previous lyricsCancel to be called")
+	}
+	if updated.navigationCancel == nil {
+		t.Fatal("expected navigationCancel to be set for LoadHomePageMsg")
+	}
+	updated.cancelNavigation()
+}
+
+func TestUpdate_SearchBarEnter_CancelsPreviousNavigationAndLyrics(t *testing.T) {
+	model := newTestModel()
+	model.Search.SetValue("lofi beats")
+
+	prevNavCanceled := false
+	model.navigationCancel = func() {
+		prevNavCanceled = true
+	}
+	prevLyricsCanceled := false
+	model.lyricsCancel = func() {
+		prevLyricsCanceled = true
+	}
+
+	updated, _ := model.handleSearchBarEnter()
+
+	if !prevNavCanceled {
+		t.Fatal("expected previous navigationCancel to be called on search")
+	}
+	if !prevLyricsCanceled {
+		t.Fatal("expected previous lyricsCancel to be called on search")
+	}
+	if updated.navigationCancel == nil {
+		t.Fatal("expected navigationCancel to be set on search")
+	}
+	updated.cancelNavigation()
+}
+
+func TestUpdate_SearchResultMsg_CanceledErrorSuppressed(t *testing.T) {
+	model := newTestModel()
+	model.IsSearchLoading = true
+
+	res, cmd := model.Update(types.SearchResultMsg{Err: context.Canceled})
+	updated := res.(Model)
+
+	if updated.IsSearchLoading {
+		t.Fatal("expected IsSearchLoading to be cleared on canceled SearchResultMsg")
+	}
+	if cmd != nil {
+		t.Fatalf("expected nil cmd for context.Canceled SearchResultMsg, got %v", cmd)
+	}
+}
+
 func TestSelectBestThumbnailURL(t *testing.T) {
 	t.Parallel()
 

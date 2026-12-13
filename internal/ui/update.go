@@ -528,6 +528,10 @@ func (m Model) handleUpdateHomePageContentMessage(msg types.UpdateHomePageConten
 func (m Model) handleSearchResultMessage(msg types.SearchResultMsg) (tea.Model, tea.Cmd) {
 	var alertCmd tea.Cmd
 	if msg.Err != nil {
+		m.IsSearchLoading = false
+		if errors.Is(msg.Err, context.Canceled) {
+			return m, nil
+		}
 		alertCmd = m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
 		return m, alertCmd
 	}
@@ -557,10 +561,12 @@ func (m Model) handleHomePageResponseMessage(msg types.HomePageResponseMsg) (tea
 	m.HomePageData = msg.Response
 	var items []list.Item
 	for i, section := range msg.Response.Sections {
-		items = append(items, types.HomePageSectionItem{
-			SectionTitle: section.Title,
-			Index:        i,
-		})
+		if strings.TrimSpace(section.Title) != "" {
+			items = append(items, types.HomePageSectionItem{
+				SectionTitle: section.Title,
+				Index:        i,
+			})
+		}
 	}
 
 	dims := CalculateLayoutDimensions(&m)
@@ -625,7 +631,6 @@ func (m Model) handleLyricsMessage(msg types.LyricsMsg) (tea.Model, tea.Cmd) {
 		m.CurrentLyrics = nil
 		return m, nil
 	}
-	m.MainViewMode = LyricsMode
 	m.CurrentLyrics = msg.LyricsResponse
 	m.updateLyricsView()
 	return m, nil
@@ -647,8 +652,8 @@ func isSearchMessage(msg tea.Msg) bool {
 	switch msg.(type) {
 	case types.GetLibraryMsg, types.PlaylistDetailMsg, types.UpdateHomePageContentMsg,
 		types.SearchAndDownloadMusicMsg, types.CheckUserSavedTrackResponseMsg,
-		types.SearchingMsg, types.SearchResultMsg, types.HomePageResponseMsg,
-		types.NextTrackMsg,
+		types.SearchingMsg, types.SearchResultMsg, types.LoadHomePageMsg,
+		types.HomePageResponseMsg, types.NextTrackMsg,
 		types.LikeUnlikeTrackResponseMsg:
 		return true
 	default:
@@ -817,6 +822,8 @@ func (m Model) handleSearchMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case types.SearchResultMsg:
 		return m.handleSearchResultMessage(msg)
+	case types.LoadHomePageMsg:
+		return m.fetchHomePage()
 	case types.HomePageResponseMsg:
 		return m.handleHomePageResponseMessage(msg)
 	case types.LikeUnlikeTrackResponseMsg:
@@ -1276,6 +1283,13 @@ type lrclibQuery struct {
 	albumName   string
 	artistName  string
 	durationSec int32
+}
+
+func (m *Model) cancelNavigation() {
+	if m.navigationCancel != nil {
+		m.navigationCancel()
+		m.navigationCancel = nil
+	}
 }
 
 func (m *Model) cancelLyrics() {
@@ -1823,6 +1837,29 @@ func (m Model) handleEnterKey() (Model, tea.Cmd) {
 	}
 }
 
+func (m Model) fetchHomePage() (Model, tea.Cmd) {
+	m.cancelNavigation()
+	m.cancelLyrics()
+	ctx, cancel := context.WithCancel(context.Background())
+	m.navigationCancel = cancel
+	homePageFeed := func() tea.Msg {
+		defer cancel()
+		homePage, err := m.YtMusicClient.GetHomePage(ctx, &musicpb.GetHomePageRequest{})
+		if ctx.Err() != nil {
+			return nil
+		}
+		var resp *musicpb.GetHomePageResponse
+		if homePage != nil {
+			resp = homePage
+		}
+		return types.HomePageResponseMsg{
+			Response: resp,
+			Err:      err,
+		}
+	}
+	return m, tea.Batch(SendLoadingCmd(), homePageFeed)
+}
+
 func (m Model) handleSidebarEnter() (Model, tea.Cmd) {
 	item, ok := m.SideBarList.SelectedItem().(types.SidebarItem)
 	if !ok {
@@ -1832,36 +1869,17 @@ func (m Model) handleSidebarEnter() (Model, tea.Cmd) {
 	itemName := strings.TrimSpace(item.Name)
 
 	if strings.EqualFold(itemName, TitleHome) {
-		if m.navigationCancel != nil {
-			m.navigationCancel()
-		}
-		ctx, cancel := context.WithCancel(context.Background())
-		m.navigationCancel = cancel
-		homePageFeed := func() tea.Msg {
-			homePage, err := m.YtMusicClient.GetHomePage(ctx, &musicpb.GetHomePageRequest{})
-			if ctx.Err() != nil {
-				return nil
-			}
-			var resp *musicpb.GetHomePageResponse
-			if homePage != nil {
-				resp = homePage
-			}
-			return types.HomePageResponseMsg{
-				Response: resp,
-				Err:      err,
-			}
-		}
-		return m, tea.Batch(SendLoadingCmd(), homePageFeed)
+		return m.fetchHomePage()
 	}
 
 	if strings.EqualFold(itemName, TitleLibrary) {
-		if m.navigationCancel != nil {
-			m.navigationCancel()
-		}
+		m.cancelNavigation()
+		m.cancelLyrics()
 		ctx, cancel := context.WithCancel(context.Background())
 		m.navigationCancel = cancel
 		m.PendingContextName = TitleLibrary
 		libraryCmd := func() tea.Msg {
+			defer cancel()
 			library, err := m.YtMusicClient.GetLibrary(ctx, &musicpb.GetLibraryRequest{Limit: 100})
 			if ctx.Err() != nil {
 				return nil
@@ -1886,6 +1904,7 @@ func (m Model) handleSidebarEnter() (Model, tea.Cmd) {
 }
 
 func (m Model) navigateToDetailView(cmd tea.Cmd) (Model, tea.Cmd) {
+	m.cancelLyrics()
 	m.MainViewMode = NormalMode
 	m.NormalViewKind = NormalViewDefault
 	m.FocusedOn = MainView
@@ -2058,6 +2077,7 @@ func (m Model) handleHomePageEnter() (Model, tea.Cmd) {
 			playlistID = item.BrowseID
 		}
 		m.PendingContextName = item.ItemTitle
+		m.cancelLyrics()
 		playlistDetailMsg := func() tea.Msg {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -2333,25 +2353,30 @@ func (m Model) handleRelatedContentItemEnter(selectedItem types.SongRelatedConte
 }
 
 func (m Model) handleSearchBarEnter() (Model, tea.Cmd) {
+	m.cancelLyrics()
 	query := m.Search.Value()
 	if query == m.SearchQuery && len(m.SearchResult.Items()) > 0 {
-		if query == m.SearchQuery && len(m.SearchResult.Items()) > 0 {
-			m.MainViewMode = SearchResultMode
-			m.Search.Blur()
-			m.FocusedOn = MainView
-			updateDelegate(&m)
-			return m, nil
-		}
+		m.MainViewMode = SearchResultMode
+		m.Search.Blur()
+		m.FocusedOn = MainView
+		updateDelegate(&m)
+		return m, nil
 	}
+
+	m.cancelNavigation()
+	ctx, cancel := context.WithCancel(context.Background())
+	m.navigationCancel = cancel
 
 	loadingCmd := SendLoadingCmd()
 	searchingCmd := func() tea.Msg {
-		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 
 		searchResults, err := m.YtMusicClient.GetSearchResults(ctx, &musicpb.GetSearchResultsRequest{
 			Query: query,
 		})
+		if ctx.Err() != nil {
+			return nil
+		}
 		if err != nil {
 			slog.Error(err.Error())
 			return types.SearchResultMsg{
