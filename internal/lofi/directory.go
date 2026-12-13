@@ -65,8 +65,14 @@ func ReportStationClick(ctx context.Context, stationUUID string) {
 
 func fetchDirectoryFromMirrors(ctx context.Context, client *http.Client, mirrors []string) ([]Stream, error) {
 	var lastErr error
-	for _, mirror := range mirrors {
-		stations, err := fetchMirrorStations(ctx, client, mirror)
+	for idx, mirror := range mirrors {
+		if ctx.Err() != nil {
+			lastErr = ctx.Err()
+			break
+		}
+		mirrorCtx, cancel := mirrorAttemptContext(ctx, len(mirrors)-idx)
+		stations, err := fetchMirrorStations(mirrorCtx, client, mirror)
+		cancel()
 		if err == nil {
 			return stations, nil
 		}
@@ -76,6 +82,25 @@ func fetchDirectoryFromMirrors(ctx context.Context, client *http.Client, mirrors
 		return nil, fmt.Errorf("no radio browser mirrors configured")
 	}
 	return nil, lastErr
+}
+
+func mirrorAttemptContext(ctx context.Context, remainingMirrors int) (context.Context, context.CancelFunc) {
+	if remainingMirrors <= 1 {
+		return ctx, func() {}
+	}
+	deadline, hasDeadline := ctx.Deadline()
+	if !hasDeadline {
+		return ctx, func() {}
+	}
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return ctx, func() {}
+	}
+	budget := remaining / time.Duration(remainingMirrors)
+	if budget <= 0 {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, budget)
 }
 
 func fetchMirrorStations(ctx context.Context, client *http.Client, mirror string) ([]Stream, error) {

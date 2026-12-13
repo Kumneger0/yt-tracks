@@ -1604,6 +1604,7 @@ func (m Model) handleMusicChange(isForward bool) (Model, tea.Cmd) {
 	}
 
 	if track != nil {
+		m.PendingLofiStation = ""
 		m.PlayedSeconds = 0
 		model, cmd := m.PlaySelectedMusic(*track)
 		m = model
@@ -2130,19 +2131,22 @@ func (m Model) handlePlaylistTrackEnter(selectedItem types.PlaylistTrackObject) 
 	if selectedItem.Track == nil {
 		return m, nil
 	}
-	relatedSongsCmd := func() tea.Msg {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		relatedSongs, err := m.YtMusicClient.GetSongRelated(ctx, &musicpb.GetSongRelatedRequest{
-			VideoId: selectedItem.Track.VideoId,
-		})
-		var relResp *musicpb.GetSongRelatedResponse
-		if relatedSongs != nil {
-			relResp = relatedSongs
-		}
-		return types.RelatedSongsMsg{
-			Related: relResp,
-			Err:     err,
+	var relatedSongsCmd tea.Cmd
+	if selectedItem.IsYouTubeTrack() {
+		relatedSongsCmd = func() tea.Msg {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			relatedSongs, err := m.YtMusicClient.GetSongRelated(ctx, &musicpb.GetSongRelatedRequest{
+				VideoId: selectedItem.Track.VideoId,
+			})
+			var relResp *musicpb.GetSongRelatedResponse
+			if relatedSongs != nil {
+				relResp = relatedSongs
+			}
+			return types.RelatedSongsMsg{
+				Related: relResp,
+				Err:     err,
+			}
 		}
 	}
 
@@ -2500,6 +2504,7 @@ func (m Model) PlaySelectedMusic(selectedMusic types.PlaylistTrackObject) (Model
 			slog.Error(dbusErr.Error())
 		}
 	}
+	m.PendingLofiStation = ""
 	m.PlayedSeconds = 0
 	m.SelectedTrack = &SelectedTrack{
 		isLiked:             false,

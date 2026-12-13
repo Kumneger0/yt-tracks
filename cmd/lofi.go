@@ -4,8 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
 	"runtime"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/kumneger0/yt-tracks/internal/config"
 	"github.com/kumneger0/yt-tracks/internal/lofi"
@@ -59,9 +62,35 @@ func printLofiStations(parentCtx context.Context) error {
 		if stream.Bitrate > 0 {
 			bitrateLabel = fmt.Sprintf("%dk", stream.Bitrate)
 		}
-		fmt.Printf("%-28s  %-10s  %-5s  %-30s  %s\n", stream.ID, popBadge, bitrateLabel, stream.Name, stream.Description)
+		fmt.Printf(
+			"%-28s  %-10s  %-5s  %-30s  %s\n",
+			sanitizeTerminalText(stream.ID),
+			popBadge,
+			bitrateLabel,
+			sanitizeTerminalText(stream.Name),
+			sanitizeTerminalText(stream.Description),
+		)
 	}
 	return nil
+}
+
+var ansiEscapePattern = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])|\x9b[0-?]*[ -/]*[@-~]`)
+
+func sanitizeTerminalText(raw string) string {
+	cleaned := ansiEscapePattern.ReplaceAllString(raw, "")
+	var builder strings.Builder
+	builder.Grow(len(cleaned))
+	for _, char := range cleaned {
+		if char == '\n' || char == '\r' || char == '\t' {
+			builder.WriteByte(' ')
+			continue
+		}
+		if unicode.IsControl(char) {
+			continue
+		}
+		builder.WriteRune(char)
+	}
+	return builder.String()
 }
 
 func formatCLIStreamPopularity(stream lofi.Stream) string {
