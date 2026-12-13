@@ -1,6 +1,10 @@
 package cmd
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"testing"
+)
 
 func TestSanitizeTerminalText(t *testing.T) {
 	t.Parallel()
@@ -36,5 +40,18 @@ func TestSanitizeTerminalText(t *testing.T) {
 				t.Fatalf("sanitizeTerminalText(%q) = %q, want %q", testCase.in, got, testCase.want)
 			}
 		})
+	}
+}
+
+func TestFormatLofiDirectoryError(t *testing.T) {
+	t.Parallel()
+
+	if got := formatLofiDirectoryError(context.DeadlineExceeded); got != "request timed out" {
+		t.Fatalf("formatLofiDirectoryError(context.DeadlineExceeded) = %q, want %q", got, "request timed out")
+	}
+
+	genericErr := errors.New("connection refused")
+	if got := formatLofiDirectoryError(genericErr); got != "connection refused" {
+		t.Fatalf("formatLofiDirectoryError(genericErr) = %q, want %q", got, "connection refused")
 	}
 }

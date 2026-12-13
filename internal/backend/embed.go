@@ -22,9 +22,8 @@ import (
 )
 
 const (
-	backendArchiveName    = "backend.tar.zst"
-	defaultStartupTimeout = 2 * time.Minute
-	windowsOS             = "windows"
+	backendArchiveName = "backend.tar.zst"
+	windowsOS          = "windows"
 )
 
 var errMissingAssets = errors.New("embedded backend assets are missing: run 'make backend' before building")
@@ -362,15 +361,12 @@ func ensureBackendReady(ctx context.Context, notify bool) (string, error) {
 	return entrypoint, nil
 }
 
-func withDefaultStartupTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
-	if _, hasDeadline := ctx.Deadline(); hasDeadline {
-		return ctx, func() {}
-	}
-	return context.WithTimeout(ctx, defaultStartupTimeout)
-}
-
 func StartEmbedded(ctx context.Context) (*Backend, error) {
-	prepCtx, prepCancel := withDefaultStartupTimeout(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	prepCtx, prepCancel := context.WithCancel(ctx)
 	entrypoint, err := ensureBackendReady(prepCtx, true)
 	prepCancel()
 	if err != nil {
@@ -381,7 +377,7 @@ func StartEmbedded(ctx context.Context) (*Backend, error) {
 		return nil, err
 	}
 
-	startCtx, startCancel := withDefaultStartupTimeout(ctx)
+	startCtx, startCancel := context.WithCancel(ctx)
 	defer startCancel()
 
 	return Start(startCtx, entrypoint)

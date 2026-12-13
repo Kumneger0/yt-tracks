@@ -3,10 +3,12 @@ package ui
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	"github.com/charmbracelet/bubbles/list"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -235,6 +237,90 @@ func TestUpdate_LyricsMsg_WithLyrics(t *testing.T) {
 	}
 	if updated.CurrentLyrics.Lyrics != "Hello world" {
 		t.Errorf("Lyrics: want %q, got %q", "Hello world", updated.CurrentLyrics.Lyrics)
+	}
+}
+
+func TestUpdate_LyricsMsg_CanceledErrorSuppressed(t *testing.T) {
+	model := newTestModel()
+
+	res, cmd := model.Update(types.LyricsMsg{Err: context.Canceled})
+	_ = res.(Model)
+
+	if cmd != nil {
+		t.Errorf("expected nil cmd for context.Canceled LyricsMsg, got %v", cmd)
+	}
+}
+
+func TestFormatUserError(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{
+			name: "nil error",
+			err:  nil,
+			want: "",
+		},
+		{
+			name: "context deadline exceeded",
+			err:  context.DeadlineExceeded,
+			want: timeoutErrorMessage,
+		},
+		{
+			name: "os deadline exceeded",
+			err:  os.ErrDeadlineExceeded,
+			want: timeoutErrorMessage,
+		},
+		{
+			name: "connect deadline exceeded",
+			err:  connect.NewError(connect.CodeDeadlineExceeded, context.DeadlineExceeded),
+			want: timeoutErrorMessage,
+		},
+		{
+			name: "wrapped deadline exceeded text",
+			err:  errors.New("deadline_exceeded: context deadline exceeded"),
+			want: timeoutErrorMessage,
+		},
+		{
+			name: "regular error unchanged",
+			err:  errors.New("network unreachable"),
+			want: "network unreachable",
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := formatUserError(testCase.err); got != testCase.want {
+				t.Fatalf("formatUserError(%v) = %q, want %q", testCase.err, got, testCase.want)
+			}
+		})
+	}
+}
+
+func TestUpdate_LyricsMsg_DeadlineExceededShowsFriendlyMessage(t *testing.T) {
+	model := newTestModel()
+	model.LyricsView.Width = 80
+	model.LyricsView.Height = 20
+
+	res, cmd := model.Update(types.LyricsMsg{
+		Err: connect.NewError(connect.CodeDeadlineExceeded, context.DeadlineExceeded),
+	})
+	updated := res.(Model)
+
+	if cmd == nil {
+		t.Fatal("expected non-nil alert cmd on deadline exceeded")
+	}
+	view := updated.LyricsView.View()
+	if !strings.Contains(view, timeoutErrorMessage) {
+		t.Fatalf("expected LyricsView to contain %q, got %q", timeoutErrorMessage, view)
+	}
+	if strings.Contains(view, "context deadline exceeded") || strings.Contains(view, "deadline_exceeded") {
+		t.Fatalf("expected raw deadline text to be hidden in LyricsView, got %q", view)
 	}
 }
 
@@ -987,6 +1073,50 @@ func TestUpdate_PrefetchCancelOnPlaybackChange(t *testing.T) {
 	}
 	if updated.prefetchCancel != nil {
 		t.Fatal("expected prefetchCancel to be cleared after PlaySelectedMusic")
+	}
+}
+
+func TestUpdate_LyricsCancelOnPlaybackChange(t *testing.T) {
+	model := newTestModel()
+
+	canceled := false
+	model.lyricsCancel = func() {
+		canceled = true
+	}
+
+	track := types.PlaylistTrackObject{
+		Track: &musicpb.Song{VideoId: "new-track"},
+	}
+
+	updated, _ := model.PlaySelectedMusic(track)
+	if !canceled {
+		t.Fatal("expected lyricsCancel to be called when PlaySelectedMusic is invoked")
+	}
+	if updated.lyricsCancel != nil {
+		t.Fatal("expected lyricsCancel to be cleared after PlaySelectedMusic")
+	}
+}
+
+func TestUpdate_LyricsCancelOnExitLyricsMode(t *testing.T) {
+	model := newTestModel()
+	model.MainViewMode = LyricsMode
+
+	canceled := false
+	model.lyricsCancel = func() {
+		canceled = true
+	}
+
+	res, _ := model.Update(tea.KeyMsg{Type: tea.KeyCtrlL})
+	updated := res.(Model)
+
+	if !canceled {
+		t.Fatal("expected lyricsCancel to be called when exiting LyricsMode with ctrl+l")
+	}
+	if updated.lyricsCancel != nil {
+		t.Fatal("expected lyricsCancel to be cleared after exiting LyricsMode")
+	}
+	if updated.MainViewMode != NormalMode {
+		t.Fatalf("expected MainViewMode to switch to NormalMode, got %v", updated.MainViewMode)
 	}
 }
 

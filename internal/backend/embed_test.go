@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -245,32 +246,12 @@ func TestAcquireBackendLockSerializesAndReChecksReady(t *testing.T) {
 	}
 }
 
-func TestWithDefaultStartupTimeout(t *testing.T) {
-	baseCtx, baseCancel := withDefaultStartupTimeout(context.Background())
-	defer baseCancel()
+func TestStartEmbeddedRespectsContextCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
 
-	deadline, hasDeadline := baseCtx.Deadline()
-	if !hasDeadline {
-		t.Fatal("expected default startup deadline to be set")
-	}
-	remaining := time.Until(deadline)
-	if remaining <= time.Minute || remaining > defaultStartupTimeout {
-		t.Fatalf("unexpected default deadline remaining: %v", remaining)
-	}
-
-	earlier := time.Now().Add(2 * time.Second)
-	shortCtx, shortCancel := context.WithDeadline(context.Background(), earlier)
-	defer shortCancel()
-
-	wrappedCtx, wrappedCancel := withDefaultStartupTimeout(shortCtx)
-	defer wrappedCancel()
-
-	gotDeadline, hasWrappedDeadline := wrappedCtx.Deadline()
-	if !hasWrappedDeadline {
-		t.Fatal("expected deadline on wrapped context")
-	}
-	if !gotDeadline.Equal(earlier) {
-		t.Fatalf("expected earlier deadline %v to be preserved, got %v", earlier, gotDeadline)
+	if _, err := StartEmbedded(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled from StartEmbedded, got %v", err)
 	}
 }
 

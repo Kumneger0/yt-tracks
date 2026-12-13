@@ -214,15 +214,22 @@ type appOptions struct {
 }
 
 func runApp(cmd *cobra.Command, opts appOptions) error {
+	parentCtx := cmd.Context()
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+
 	if isSetup, _ := cmd.Flags().GetBool("setup"); isSetup {
-		ctx, cancel := context.WithTimeout(cmd.Context(), 10*time.Minute)
+		ctx, cancel := context.WithCancel(parentCtx)
 		defer cancel()
 		return backend.SetupEmbedded(ctx)
 	}
 
 	flags := getCLIFlags(cmd)
 
-	appBackend, err := backend.StartEmbedded(context.Background())
+	startCtx, startCancel := context.WithCancel(parentCtx)
+	defer startCancel()
+	appBackend, err := backend.StartEmbedded(startCtx)
 	if err != nil {
 		return fmt.Errorf("failed to start local backend: %w", err)
 	}

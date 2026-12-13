@@ -100,6 +100,7 @@ type Model struct {
 	playbackCancel       context.CancelFunc
 	navigationCancel     context.CancelFunc
 	prefetchCancel       context.CancelFunc
+	lyricsCancel         context.CancelFunc
 	SelectedTrack        *SelectedTrack
 	PlayedSeconds        float64
 	Height               int

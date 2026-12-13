@@ -3,7 +3,6 @@ package cmd
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/kumneger0/yt-tracks/internal/backend"
 	"github.com/spf13/cobra"
@@ -15,7 +14,11 @@ func newSetupCmd() *cobra.Command {
 		Short: "Extract and verify the local backend runtime",
 		Long:  "Extract and verify the embedded local backend runtime in advance so yt-tracks launches instantly.",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, cancel := context.WithTimeout(cmd.Context(), 10*time.Minute)
+			parentCtx := cmd.Context()
+			if parentCtx == nil {
+				parentCtx = context.Background()
+			}
+			ctx, cancel := context.WithCancel(parentCtx)
 			defer cancel()
 
 			if err := backend.SetupEmbedded(ctx); err != nil {

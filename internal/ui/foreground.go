@@ -122,7 +122,7 @@ func (m *ForegroundModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.IsLoading = false
 			m.IsSubmitting = false
 			if msg.Err != nil {
-				m.ErrorMsg = fmt.Sprintf("Failed to fetch playlists: %s", msg.Err.Error())
+				m.ErrorMsg = fmt.Sprintf("Failed to fetch playlists: %s", formatUserError(msg.Err))
 			} else {
 				m.ErrorMsg = ""
 			}
@@ -181,8 +181,8 @@ func (m *ForegroundModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		errStr := "Failed to add song to playlist. Please try again."
-		if msg.Err != nil && msg.Err.Error() != "" {
-			errStr = msg.Err.Error()
+		if formattedErr := formatUserError(msg.Err); formattedErr != "" {
+			errStr = formattedErr
 		}
 		m.ErrorMsg = errStr
 		return m, nil
@@ -197,8 +197,8 @@ func (m *ForegroundModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		errStr := "Failed to remove song from playlist. Please try again."
-		if msg.Err != nil && msg.Err.Error() != "" {
-			errStr = msg.Err.Error()
+		if formattedErr := formatUserError(msg.Err); formattedErr != "" {
+			errStr = formattedErr
 		}
 		m.ErrorMsg = errStr
 		return m, nil

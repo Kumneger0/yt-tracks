@@ -30,6 +30,7 @@ var (
 		return os.Create(name)
 	}
 	execFFmpegCommand = command.ExecCommand
+	execYtDlpCommand  = command.ExecCommand
 )
 
 func getOtoContext() (*oto.Context, chan struct{}, error) {
@@ -307,7 +308,7 @@ func buildYtDlpFallbackArgs(videoID, cookiePath string) []string {
 }
 
 func GetStreamURLAndDuration(ctx context.Context, videoID string, ytdlpPath string) (*types.StreamAndDuration, error) {
-	timeoutCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	cmdCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	appConfig := config.GetConfig()
@@ -323,7 +324,7 @@ func GetStreamURLAndDuration(ctx context.Context, videoID string, ytdlpPath stri
 	cookiePath := cookie.EnsureCookieFile()
 	args := buildYtDlpArgs(videoID, cookiePath, isYtDlpVerboseEnabled())
 
-	cmd, err := command.ExecCommand(timeoutCtx, ytdlpPath, args...)
+	cmd, err := execYtDlpCommand(cmdCtx, ytdlpPath, args...)
 	if err != nil {
 		slog.Error(err.Error())
 		return nil, err
@@ -331,11 +332,14 @@ func GetStreamURLAndDuration(ctx context.Context, videoID string, ytdlpPath stri
 	cmd.Stderr = ytDlpError
 	outBytes, err := cmd.Output()
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		slog.Error(err.Error())
 		fallbackArgs := buildYtDlpFallbackArgs(videoID, cookiePath)
-		fallbackCtx, fallbackCancel := context.WithTimeout(ctx, 45*time.Second)
+		fallbackCtx, fallbackCancel := context.WithCancel(ctx)
 		defer fallbackCancel()
-		cmd, err = command.ExecCommand(fallbackCtx, ytdlpPath, fallbackArgs...)
+		cmd, err = execYtDlpCommand(fallbackCtx, ytdlpPath, fallbackArgs...)
 		if err != nil {
 			slog.Error(err.Error())
 			return nil, err
@@ -343,6 +347,9 @@ func GetStreamURLAndDuration(ctx context.Context, videoID string, ytdlpPath stri
 		cmd.Stderr = ytDlpError
 		outBytes, err = cmd.Output()
 		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			slog.Error(err.Error())
 			return nil, fmt.Errorf("failed to fetch metadata using yt-dlp: %w", err)
 		}

@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"regexp"
 	"runtime"
@@ -13,6 +15,11 @@ import (
 	"github.com/kumneger0/yt-tracks/internal/config"
 	"github.com/kumneger0/yt-tracks/internal/lofi"
 	"github.com/spf13/cobra"
+)
+
+const (
+	lofiDirectoryCLITimeout     = 30 * time.Second
+	lofiDirectoryTimeoutMessage = "request timed out"
 )
 
 func newLofiStreamCmd() *cobra.Command {
@@ -46,14 +53,32 @@ func newLofiStreamCmd() *cobra.Command {
 	return lofiCmd
 }
 
+func formatLofiDirectoryError(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
+		return lofiDirectoryTimeoutMessage
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return lofiDirectoryTimeoutMessage
+	}
+	lowerErr := strings.ToLower(err.Error())
+	if strings.Contains(lowerErr, "context deadline exceeded") || strings.Contains(lowerErr, "deadline_exceeded") {
+		return lofiDirectoryTimeoutMessage
+	}
+	return err.Error()
+}
+
 func printLofiStations(parentCtx context.Context) error {
 	cfg := config.GetUserConfig(runtime.GOOS)
-	ctx, cancel := context.WithTimeout(parentCtx, 4*time.Second)
+	ctx, cancel := context.WithTimeout(parentCtx, lofiDirectoryCLITimeout)
 	defer cancel()
 
 	remote, err := lofi.FetchDirectory(ctx)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: could not fetch remote lofi directory (%v); showing built-in and custom stations.\n", err)
+		fmt.Fprintf(os.Stderr, "Warning: could not fetch remote lofi directory (%s); showing built-in and custom stations.\n", formatLofiDirectoryError(err))
 	}
 	streams := lofi.AllStreams(cfg.LofiStreams, remote)
 	for _, stream := range streams {
