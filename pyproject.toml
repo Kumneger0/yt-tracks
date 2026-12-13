@@ -9,7 +9,7 @@ description = "Local Connect RPC backend for yt-tracks"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    "connectrpc>=0.13.0",
+    "connectrpc>=0.14.0",
     "protobuf==7.36.2",
     "python-dotenv>=1.2.2",
     "uvicorn==0.56.0",

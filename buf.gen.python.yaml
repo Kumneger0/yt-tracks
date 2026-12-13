@@ -4,6 +4,6 @@ plugins:
     out: grpc_server/gen
   - remote: buf.build/protocolbuffers/pyi
     out: grpc_server/gen
-  - remote: buf.build/connectrpc/py
+  - remote: buf.build/connectrpc/py:v0.14.0
     out: grpc_server/gen
     opt: protobuf=google

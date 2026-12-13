@@ -104,6 +104,8 @@ def build_backend(target_platform: TargetPlatform, zstd_level: int) -> None:
 
     print("--> Generating Python protobuf / Connect modules", flush=True)
     run([buf_bin, "generate", "--template", "buf.gen.python.yaml"], cwd=CORE_ROOT)
+    print("--> Verifying Python backend imports", flush=True)
+    run([sys.executable, "-c", "import grpc_server.main"], cwd=CORE_ROOT)
 
     bin_dir = CORE_ROOT / "internal" / "backend" / "binaries" / target_platform.value
     archive_path = bin_dir / "backend.tar.zst"
