@@ -10,11 +10,15 @@ import (
 )
 
 const (
-	testBoxLofiID   = "box-lofi"
-	testBoxLofiName = "Box Lofi"
-	testStudyBeats  = "Study beats"
-	testLofi247Name = "Lofi 24/7"
-	testChilloutTag = "chillout, lofi"
+	testBoxLofiID        = "box-lofi"
+	testBoxLofiName      = "Box Lofi"
+	testStudyBeats       = "Study beats"
+	testLofi247Name      = "Lofi 24/7"
+	testChilloutTag      = "chillout, lofi"
+	testVaporwaveTag     = "vaporwave"
+	testNightwaveName    = "Nightwave Plaza"
+	testNightwaveID      = "nightwave-plaza"
+	testNightwaveStreamU = "https://radio.plaza.one/mp3"
 )
 
 func TestDefaultStreams(t *testing.T) {
@@ -77,7 +81,7 @@ func TestMatchStream(t *testing.T) {
 		{name: "empty query selects first", query: "", wantFound: true, wantID: streams[0].ID},
 		{name: "exact id", query: plazaID, wantFound: true, wantID: plazaID},
 		{name: "case insensitive partial name", query: "chillsynth", wantFound: true, wantID: "nightride-chillsynth"},
-		{name: "description match", query: "vaporwave", wantFound: true, wantID: plazaID},
+		{name: "description match", query: testVaporwaveTag, wantFound: true, wantID: plazaID},
 		{name: "no match", query: "nonexistent-station-xyz", wantFound: false},
 	}
 
@@ -188,14 +192,14 @@ func TestMergeStreams(t *testing.T) {
 		{Name: "My Station", Description: "Custom beats", URL: "https://example.com/custom.mp3"},
 	}
 	defaults := []Stream{
-		{ID: "nightwave-plaza", Name: "Nightwave Plaza", Description: "Vaporwave", URL: "https://radio.plaza.one/mp3"},
+		{ID: testNightwaveID, Name: testNightwaveName, Description: "Vaporwave", URL: testNightwaveStreamU},
 		{ID: testBoxLofiID, Name: testBoxLofiName, Description: "Study", URL: "https://play.streamafrica.net/lofiradio"},
 	}
 	directory := []Stream{
 		{
 			ID:          "nightwave-plaza-mp3",
 			Name:        "Nightwave Plaza MP3",
-			Description: "vaporwave",
+			Description: testVaporwaveTag,
 			URL:         "http://radio.plaza.one/mp3/",
 			Votes:       600,
 			ClickCount:  10,
@@ -262,5 +266,93 @@ func TestAllStreamsWithCustom(t *testing.T) {
 	allDirect := AllStreams([]config.LofiStream{{Name: "Desk Beats", URL: "https://example.com/desk.mp3"}}, nil)
 	if len(allWithCustom) != len(allDirect) || allWithCustom[0].ID != allDirect[0].ID {
 		t.Fatalf("AllStreamsWithCustom mismatch: got %+v vs %+v", allWithCustom[0], allDirect[0])
+	}
+}
+
+func TestNormalizeStreamURL_PreservesPathCase(t *testing.T) {
+	t.Parallel()
+
+	custom := []config.LofiStream{
+		{Name: "Upper Path", URL: "https://Example.COM/Lofi/"},
+		{Name: "Upper Path Dup", URL: "http://example.com/Lofi"},
+		{Name: "Lower Path", URL: "https://example.com/lofi"},
+	}
+
+	resolved := CustomStreams(custom)
+	if len(resolved) != 2 {
+		t.Fatalf("expected 2 distinct case-sensitive path streams, got %d (%+v)", len(resolved), resolved)
+	}
+}
+
+func TestMergeStreams_NameOnlyMatchPreservesDefaultEndpointMetadata(t *testing.T) {
+	t.Parallel()
+
+	defaults := []Stream{
+		{ID: testNightwaveID, Name: testNightwaveName, Description: "Vaporwave", URL: testNightwaveStreamU},
+	}
+	directory := []Stream{
+		{
+			ID:          testNightwaveID,
+			Name:        testNightwaveName,
+			Description: testVaporwaveTag,
+			URL:         "https://other-mirror.example/plaza-aac",
+			Votes:       700,
+			ClickCount:  50,
+			Bitrate:     192,
+			Codec:       "AAC",
+			StationUUID: "other-uuid",
+		},
+	}
+
+	merged := MergeStreams(nil, defaults, directory)
+	if len(merged) != 1 {
+		t.Fatalf("MergeStreams len = %d, want 1", len(merged))
+	}
+	if merged[0].URL != testNightwaveStreamU {
+		t.Fatalf("URL = %q, want default URL", merged[0].URL)
+	}
+	if merged[0].Votes != 700 || merged[0].ClickCount != 50 {
+		t.Fatalf("expected popularity copied, got votes=%d clicks=%d", merged[0].Votes, merged[0].ClickCount)
+	}
+	if merged[0].Bitrate != 0 || merged[0].Codec != "" || merged[0].StationUUID != "" {
+		t.Fatalf("expected endpoint-specific metadata untouched on name-only match, got %+v", merged[0])
+	}
+}
+
+func TestMergeStreams_PreservesCuratedIDsAndAvoidsSuffixCollisions(t *testing.T) {
+	t.Parallel()
+
+	custom := []config.LofiStream{
+		{Name: "Foo", URL: "https://example.com/c1.mp3"},
+		{Name: "Foo 2", URL: "https://example.com/c2.mp3"},
+		{Name: "Foo", URL: "https://example.com/c3.mp3"},
+	}
+	defaults := []Stream{
+		{ID: testNightwaveID, Name: testNightwaveName, URL: testNightwaveStreamU},
+	}
+	directory := []Stream{
+		{
+			ID:          testNightwaveID,
+			Name:        "Nightwave Plaza Alt",
+			URL:         "https://alt.example/plaza.mp3",
+			Votes:       900,
+			StationUUID: "uuid-alt",
+		},
+	}
+
+	merged := MergeStreams(custom, defaults, directory)
+	seen := make(map[string]bool, len(merged))
+	var curatedID string
+	for _, stream := range merged {
+		if seen[stream.ID] {
+			t.Fatalf("duplicate stream ID %q in %+v", stream.ID, merged)
+		}
+		seen[stream.ID] = true
+		if stream.URL == testNightwaveStreamU {
+			curatedID = stream.ID
+		}
+	}
+	if curatedID != testNightwaveID {
+		t.Fatalf("curated default ID = %q, want %q", curatedID, testNightwaveID)
 	}
 }

@@ -1177,7 +1177,7 @@ func TestLiveStream_SkipsLikeAndPlaylistManagement(t *testing.T) {
 	model.SelectedTrack = &SelectedTrack{
 		PlaylistTrackObject: types.PlaylistTrackObject{
 			Track: &musicpb.Song{
-				VideoId: "lofi:box-lofi",
+				VideoId: testBoxLofiVidID,
 				Title:   testBoxLofiTitle,
 			},
 			IsLive:    true,
@@ -1260,8 +1260,8 @@ func TestHandleLofiDirectoryLoaded_UpdatesListAndPreservesSelection(t *testing.T
 			{
 				ID:          testLofi247ID,
 				Name:        testLofi247Name,
-				Description: "chillout, lofi",
-				URL:         "https://example.com/lofi247.mp3",
+				Description: testChilloutTag,
+				URL:         testLofi247URL,
 				Votes:       1361,
 				Bitrate:     128,
 			},
@@ -1297,7 +1297,7 @@ func TestHandleLofiDirectoryLoaded_DoesNotClobberOtherViews(t *testing.T) {
 			{
 				ID:   testLofi247ID,
 				Name: testLofi247Name,
-				URL:  "https://example.com/lofi247.mp3",
+				URL:  testLofi247URL,
 			},
 		},
 	})
@@ -1315,14 +1315,14 @@ func TestStartLofiStreamMsg_WaitsForDirectoryAndResolvesPendingStation(t *testin
 	t.Parallel()
 
 	model := newTestModel()
-	res, cmd := model.Update(types.StartLofiStreamMsg{StationQuery: "reyfm"})
+	res, cmd := model.Update(types.StartLofiStreamMsg{StationQuery: testReyfmQuery})
 	waiting := res.(Model)
 
 	if cmd == nil {
 		t.Fatal("expected background directory fetch cmd when station is not in defaults")
 	}
-	if waiting.PendingLofiStation != "reyfm" {
-		t.Fatalf("PendingLofiStation = %q, want %q", waiting.PendingLofiStation, "reyfm")
+	if waiting.PendingLofiStation != testReyfmQuery {
+		t.Fatalf("PendingLofiStation = %q, want %q", waiting.PendingLofiStation, testReyfmQuery)
 	}
 	if waiting.SelectedTrack != nil {
 		t.Fatal("expected playback to wait for directory before falling back")
@@ -1332,7 +1332,7 @@ func TestStartLofiStreamMsg_WaitsForDirectoryAndResolvesPendingStation(t *testin
 		Items: []types.LofiStreamItem{
 			{
 				ID:          "reyfm-lofi",
-				Name:        "REYFM #LOFI",
+				Name:        testReyfmName,
 				Description: "chill, lofi",
 				URL:         "https://listen.reyfm.de/lofi_320kbps.mp3",
 				Votes:       421,
@@ -1348,7 +1348,113 @@ func TestStartLofiStreamMsg_WaitsForDirectoryAndResolvesPendingStation(t *testin
 	if playing.SelectedTrack == nil || playing.SelectedTrack.Track == nil {
 		t.Fatal("expected SelectedTrack to be populated after directory load")
 	}
-	if playing.SelectedTrack.Track.Title != "REYFM #LOFI" {
-		t.Fatalf("SelectedTrack Title = %q, want %q", playing.SelectedTrack.Track.Title, "REYFM #LOFI")
+	if playing.SelectedTrack.Track.Title != testReyfmName {
+		t.Fatalf("SelectedTrack Title = %q, want %q", playing.SelectedTrack.Track.Title, testReyfmName)
+	}
+}
+
+func TestHandleLofiDirectoryLoaded_RemapsContextIndexAndSyncsQueueOffLofiView(t *testing.T) {
+	t.Parallel()
+
+	model := newTestModel()
+	model, _ = model.openLofiStreamView()
+	items := model.SelectedPlayListItems.Items()
+	chosen, ok := items[0].(types.LofiStreamItem)
+	if !ok {
+		t.Fatalf("expected LofiStreamItem, got %T", items[0])
+	}
+	model, _ = model.handleLofiStreamItemEnter(chosen)
+
+	model.MainViewMode = HomePageMode
+	res, _ := model.Update(types.LofiDirectoryLoadedMsg{
+		Items: []types.LofiStreamItem{
+			{
+				ID:          testLofi247ID,
+				Name:        testLofi247Name,
+				Description: testChilloutTag,
+				URL:         testLofi247URL,
+				Votes:       1361,
+				Bitrate:     128,
+			},
+		},
+	})
+	updated := res.(Model)
+
+	if updated.PlaylistContextIndex < 0 || updated.PlaylistContextIndex >= len(updated.PlaybackContext) {
+		t.Fatalf("out-of-range PlaylistContextIndex: %d", updated.PlaylistContextIndex)
+	}
+	activeTrack := updated.PlaybackContext[updated.PlaylistContextIndex]
+	if activeTrack == nil || activeTrack.Track == nil || activeTrack.Track.VideoId != updated.SelectedTrack.Track.VideoId {
+		t.Fatalf("expected PlaylistContextIndex to point to playing track %q, got %+v", updated.SelectedTrack.Track.VideoId, activeTrack)
+	}
+	if len(updated.QueueList.Items()) == 0 {
+		t.Fatal("expected QueueList to be populated after SyncQueueList")
+	}
+	foundDirectoryInContext := false
+	for _, track := range updated.PlaybackContext {
+		if track != nil && track.Track != nil && track.Track.Title == testLofi247Name {
+			foundDirectoryInContext = true
+			break
+		}
+	}
+	if !foundDirectoryInContext {
+		t.Fatalf("expected %q in refreshed PlaybackContext", testLofi247Name)
+	}
+}
+
+func TestStartLofiStreamMsg_NewSelectionCancelsPendingStation(t *testing.T) {
+	t.Parallel()
+
+	model := newTestModel()
+	res, _ := model.Update(types.StartLofiStreamMsg{StationQuery: testReyfmQuery})
+	waiting := res.(Model)
+	if waiting.PendingLofiStation != testReyfmQuery {
+		t.Fatalf("PendingLofiStation = %q, want %q", waiting.PendingLofiStation, testReyfmQuery)
+	}
+
+	manualTrack := types.PlaylistTrackObject{
+		Track: &musicpb.Song{VideoId: "user-song", Title: "User Choice"},
+	}
+	waiting, _ = waiting.PlaySelectedMusic(manualTrack)
+	if waiting.PendingLofiStation != "" {
+		t.Fatalf("expected PendingLofiStation cleared after manual playback, got %q", waiting.PendingLofiStation)
+	}
+
+	resAfter, _ := waiting.Update(types.LofiDirectoryLoadedMsg{
+		Items: []types.LofiStreamItem{
+			{
+				ID:    "reyfm-lofi",
+				Name:  testReyfmName,
+				URL:   "https://listen.reyfm.de/lofi_320kbps.mp3",
+				Votes: 421,
+			},
+		},
+	})
+	after := resAfter.(Model)
+	if after.SelectedTrack == nil || after.SelectedTrack.Track == nil || after.SelectedTrack.Track.VideoId != "user-song" {
+		t.Fatalf("expected delayed directory load not to override user selection, got %+v", after.SelectedTrack)
+	}
+}
+
+func TestHandlePlaylistTrackEnter_LiveTrackSkipsGetSongRelated(t *testing.T) {
+	t.Parallel()
+
+	model := newTestModel()
+	model.FocusedOn = QueueList
+	liveTrack := types.PlaylistTrackObject{
+		Track: &musicpb.Song{
+			VideoId: "lofi:box-lofi",
+			Title:   testBoxLofiTitle,
+		},
+		IsLive:    true,
+		DirectURL: "https://play.streamafrica.net/lofiradio",
+	}
+
+	updated, cmd := model.handlePlaylistTrackEnter(liveTrack)
+	if updated.SelectedTrack == nil || updated.SelectedTrack.Track == nil || updated.SelectedTrack.Track.VideoId != testBoxLofiVidID {
+		t.Fatalf("expected live track to start playing, got %+v", updated.SelectedTrack)
+	}
+	if cmd == nil {
+		t.Fatal("expected non-nil playback cmd")
 	}
 }

@@ -2,6 +2,9 @@ package youtube
 
 import (
 	"context"
+	"errors"
+	"io"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -78,6 +81,8 @@ func TestStreamAndDuration_IsFresh(t *testing.T) {
 	}
 }
 
+const testMissingFFmpeg = "nonexistent-ffmpeg"
+
 func TestSearchAndDownloadMusic_ClearsStreamAndDuration(t *testing.T) {
 	track := &types.PlaylistTrackObject{
 		Track: &musicpb.Song{VideoId: "test-video-id"},
@@ -89,7 +94,7 @@ func TestSearchAndDownloadMusic_ClearsStreamAndDuration(t *testing.T) {
 	}
 
 	coreDeps := &CoreDepsPath{
-		FFmpeg: "nonexistent-ffmpeg",
+		FFmpeg: testMissingFFmpeg,
 		YtDlp:  "nonexistent-ytdlp",
 	}
 
@@ -105,6 +110,16 @@ func TestSearchAndDownloadMusic_ClearsStreamAndDuration(t *testing.T) {
 	}
 }
 
+type discardWriteCloser struct{}
+
+func (discardWriteCloser) Write(p []byte) (int, error) {
+	return len(p), nil
+}
+
+func (discardWriteCloser) Close() error {
+	return nil
+}
+
 func TestSearchAndDownloadMusic_DirectURLBypassesYtDlp(t *testing.T) {
 	directURL := "https://play.streamafrica.net/lofiradio"
 	track := &types.PlaylistTrackObject{
@@ -113,8 +128,27 @@ func TestSearchAndDownloadMusic_DirectURLBypassesYtDlp(t *testing.T) {
 		DirectURL: directURL,
 	}
 
+	origCreate := createFFmpegStderr
+	origExec := execFFmpegCommand
+	t.Cleanup(func() {
+		createFFmpegStderr = origCreate
+		execFFmpegCommand = origExec
+	})
+
+	createFFmpegStderr = func(string) (io.WriteCloser, error) {
+		return discardWriteCloser{}, nil
+	}
+
+	var seenBinary string
+	var seenArgs []string
+	execFFmpegCommand = func(_ context.Context, name string, args ...string) (*exec.Cmd, error) {
+		seenBinary = name
+		seenArgs = append([]string(nil), args...)
+		return nil, errors.New("nonexistent-ffmpeg: executable file not found")
+	}
+
 	coreDeps := &CoreDepsPath{
-		FFmpeg: "nonexistent-ffmpeg",
+		FFmpeg: testMissingFFmpeg,
 		YtDlp:  "",
 	}
 
@@ -128,8 +162,14 @@ func TestSearchAndDownloadMusic_DirectURLBypassesYtDlp(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected SearchAndDownloadMusicMsg, got %T", rawMsg)
 	}
-	if msg.Err == nil || !strings.Contains(msg.Err.Error(), "nonexistent-ffmpeg") {
+	if msg.Err == nil || !strings.Contains(msg.Err.Error(), testMissingFFmpeg) {
 		t.Fatalf("expected ffmpeg start error proving yt-dlp was bypassed, got Err=%v", msg.Err)
+	}
+	if seenBinary != testMissingFFmpeg {
+		t.Fatalf("ffmpeg binary = %q, want %q", seenBinary, testMissingFFmpeg)
+	}
+	if !slices.Contains(seenArgs, directURL) {
+		t.Fatalf("expected direct URL %q in ffmpeg args %v", directURL, seenArgs)
 	}
 }
 

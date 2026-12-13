@@ -63,7 +63,27 @@ func buildLofiContextTracks(streams []lofi.Stream) []*types.PlaylistTrackObject 
 	return contextTracks
 }
 
-func (m *Model) applyLofiStreamList(streams []lofi.Stream, preserveSelection bool) []*types.PlaylistTrackObject {
+func (m *Model) refreshLofiPlaybackContext(contextTracks []*types.PlaylistTrackObject) tea.Cmd {
+	if m.PlaybackContextKind != PlaybackContextLofi {
+		return nil
+	}
+	activeIdx := m.PlaylistContextIndex
+	if m.SelectedTrack != nil && m.SelectedTrack.Track != nil {
+		for idx, track := range contextTracks {
+			if track.Track != nil && track.Track.VideoId == m.SelectedTrack.Track.VideoId {
+				activeIdx = idx
+				break
+			}
+		}
+	}
+	if len(contextTracks) > 0 && (activeIdx < 0 || activeIdx >= len(contextTracks)) {
+		activeIdx = 0
+	}
+	m.setLofiPlaybackContext(contextTracks, activeIdx)
+	return m.SyncQueueList()
+}
+
+func (m *Model) applyLofiStreamList(streams []lofi.Stream, preserveSelection bool) ([]*types.PlaylistTrackObject, tea.Cmd) {
 	var selectedID string
 	if preserveSelection {
 		if current, ok := m.SelectedPlayListItems.SelectedItem().(types.LofiStreamItem); ok {
@@ -96,20 +116,8 @@ func (m *Model) applyLofiStreamList(streams []lofi.Stream, preserveSelection boo
 		m.SelectedPlayListItems.Select(selectedIdx)
 	}
 
-	if m.PlaybackContextKind == PlaybackContextLofi {
-		activeIdx := m.PlaylistContextIndex
-		if m.SelectedTrack != nil && m.SelectedTrack.Track != nil {
-			for idx, track := range contextTracks {
-				if track.Track != nil && track.Track.VideoId == m.SelectedTrack.Track.VideoId {
-					activeIdx = idx
-					break
-				}
-			}
-		}
-		m.setLofiPlaybackContext(contextTracks, activeIdx)
-	}
-
-	return contextTracks
+	syncCmd := m.refreshLofiPlaybackContext(contextTracks)
+	return contextTracks, syncCmd
 }
 
 func (m Model) playLofiStream(stream lofi.Stream, contextTracks []*types.PlaylistTrackObject, selectedIdx int) (Model, tea.Cmd) {
@@ -159,7 +167,7 @@ func (m Model) enterLofiStreamView() (Model, []lofi.Stream, []*types.PlaylistTra
 	}
 
 	streams := m.currentLofiStreams()
-	contextTracks := m.applyLofiStreamList(streams, false)
+	contextTracks, syncCmd := m.applyLofiStreamList(streams, false)
 	m.BreadcrumbItems = []types.Breadcrumb{{Name: LofiStreamTitle, Icon: LofiIcon}}
 	m.IsSearchLoading = false
 	m.PaginationInfo = nil
@@ -170,6 +178,9 @@ func (m Model) enterLofiStreamView() (Model, []lofi.Stream, []*types.PlaylistTra
 	updateDelegate(&m)
 
 	var cmds []tea.Cmd
+	if syncCmd != nil {
+		cmds = append(cmds, syncCmd)
+	}
 	if !m.LofiDirectoryLoaded {
 		cmds = append(cmds, fetchLofiDirectoryCmd())
 	}
@@ -209,19 +220,20 @@ func (m Model) handleLofiDirectoryLoaded(msg types.LofiDirectoryLoadedMsg) (Mode
 
 	streams := m.currentLofiStreams()
 	var contextTracks []*types.PlaylistTrackObject
+	var syncCmd tea.Cmd
 	isViewingLofi := m.MainViewMode == NormalMode && m.NormalViewKind == NormalViewLofi
 	if isViewingLofi {
-		contextTracks = m.applyLofiStreamList(streams, true)
+		contextTracks, syncCmd = m.applyLofiStreamList(streams, true)
 		updateDelegate(&m)
 	} else if m.PlaybackContextKind == PlaybackContextLofi {
 		contextTracks = buildLofiContextTracks(streams)
-		m.setLofiPlaybackContext(contextTracks, m.PlaylistContextIndex)
+		syncCmd = m.refreshLofiPlaybackContext(contextTracks)
 	}
 
 	pending := m.PendingLofiStation
 	m.PendingLofiStation = ""
 	if pending == "" || len(streams) == 0 {
-		return m, nil
+		return m, syncCmd
 	}
 
 	if len(contextTracks) == 0 {

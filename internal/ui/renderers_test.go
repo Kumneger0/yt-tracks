@@ -147,8 +147,13 @@ func TestCustomDelegate_Render(t *testing.T) {
 
 const (
 	testBoxLofiTitle = "Box Lofi"
+	testBoxLofiVidID = "lofi:box-lofi"
 	testLofi247ID    = "lofi-24-7"
 	testLofi247Name  = "Lofi 24/7"
+	testLofi247URL   = "https://example.com/lofi247.mp3"
+	testChilloutTag  = "chillout, lofi"
+	testReyfmQuery   = "reyfm"
+	testReyfmName    = "REYFM #LOFI"
 )
 
 func TestRenderNowPlaying_LiveVsTrack(t *testing.T) {
@@ -157,7 +162,7 @@ func TestRenderNowPlaying_LiveVsTrack(t *testing.T) {
 		SelectedTrack: &SelectedTrack{
 			PlaylistTrackObject: types.PlaylistTrackObject{
 				Track: &musicpb.Song{
-					VideoId: "lofi:box-lofi",
+					VideoId: testBoxLofiVidID,
 					Title:   testBoxLofiTitle,
 					Artists: []*musicpb.Artist{{Name: "Study beats"}},
 				},
@@ -195,7 +200,7 @@ func TestExtractItemDisplayInfo_LofiStreamPopularity(t *testing.T) {
 	popular := types.LofiStreamItem{
 		ID:          testLofi247ID,
 		Name:        testLofi247Name,
-		Description: "chillout, lofi",
+		Description: testChilloutTag,
 		Votes:       1361,
 		Bitrate:     128,
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestFetchDirectoryFromMirrors(t *testing.T) {
@@ -77,5 +78,45 @@ func TestReportStationClickToMirrors(t *testing.T) {
 	reportStationClickToMirrors(context.Background(), server.Client(), []string{server.URL}, "abc-123")
 	if got, _ := hitPath.Load().(string); got != "/json/url/abc-123" {
 		t.Fatalf("click endpoint path = %q, want %q", got, "/json/url/abc-123")
+	}
+}
+
+func TestFetchDirectoryFromMirrors_BoundsSlowMirrorAndFallsBack(t *testing.T) {
+	t.Parallel()
+
+	slowMirror := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
+		select {
+		case <-req.Context().Done():
+		case <-time.After(2 * time.Second):
+		}
+		writer.WriteHeader(http.StatusGatewayTimeout)
+	}))
+	defer slowMirror.Close()
+
+	fastMirror := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		if strings.Contains(req.URL.Path, "/bytag/lofi") {
+			_, _ = writer.Write([]byte(`[
+				{"stationuuid":"u-fast","name":"Fast Lofi","url_resolved":"https://stream.example/fast.mp3","tags":"lofi","codec":"MP3","bitrate":128,"votes":100,"clickcount":20,"lastcheckok":1,"hls":0}
+			]`))
+			return
+		}
+		_, _ = writer.Write([]byte(`[]`))
+	}))
+	defer fastMirror.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+
+	stations, err := fetchDirectoryFromMirrors(
+		ctx,
+		fastMirror.Client(),
+		[]string{slowMirror.URL, fastMirror.URL},
+	)
+	if err != nil {
+		t.Fatalf("expected fallback mirror to succeed, got err=%v", err)
+	}
+	if len(stations) != 1 || stations[0].Name != "Fast Lofi" {
+		t.Fatalf("unexpected stations from fallback mirror: %+v", stations)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -23,8 +24,12 @@ import (
 )
 
 var (
-	otoContext *oto.Context
-	once       sync.Once
+	otoContext         *oto.Context
+	once               sync.Once
+	createFFmpegStderr = func(name string) (io.WriteCloser, error) {
+		return os.Create(name)
+	}
+	execFFmpegCommand = command.ExecCommand
 )
 
 func getOtoContext() (*oto.Context, chan struct{}, error) {
@@ -51,8 +56,6 @@ type CoreDepsPath struct {
 
 const StreamURLMaxAge = 20 * time.Minute
 
-// SearchAndDownloadMusic streams or downloads music for the given track.
-//
 //nolint:gocyclo
 func SearchAndDownloadMusic(
 	ctx context.Context,
@@ -119,7 +122,7 @@ func SearchAndDownloadMusic(
 		if appConfig != nil && appConfig.DebugDir != nil {
 			logPath = *appConfig.DebugDir
 		}
-		ffStderr, err := os.Create(filepath.Join(logPath, "ffstderr.log"))
+		ffStderr, err := createFFmpegStderr(filepath.Join(logPath, "ffstderr.log"))
 		if err != nil {
 			slog.Error(err.Error())
 			return types.SearchAndDownloadMusicMsg{
@@ -155,7 +158,7 @@ func SearchAndDownloadMusic(
 			"pipe:1",
 		)
 
-		ffmpegCmd, err := command.ExecCommand(ctx, coreDepsPath.FFmpeg, ffArgs...)
+		ffmpegCmd, err := execFFmpegCommand(ctx, coreDepsPath.FFmpeg, ffArgs...)
 		if err != nil {
 			_ = ffStderr.Close()
 			slog.Error(err.Error())

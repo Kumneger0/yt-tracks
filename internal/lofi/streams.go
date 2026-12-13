@@ -159,7 +159,7 @@ func mergeStreamLists(customStreams []Stream, defaults []Stream, directory []Str
 	merged = append(merged, validCustom...)
 	merged = append(merged, popular...)
 	merged = append(merged, fallbackCurated...)
-	ensureUniqueStreamIDs(merged)
+	ensureUniqueStreamIDs(merged, defaultByURL)
 	return merged
 }
 
@@ -224,7 +224,7 @@ func mergeDirectoryStream(
 				seenURLs[normURL] = struct{}{}
 				(*candidates)[idx] = entry
 			} else {
-				enrichStreamMetadata(&(*candidates)[idx], entry)
+				enrichStreamPopularity(&(*candidates)[idx], entry)
 			}
 		}
 		return
@@ -235,14 +235,18 @@ func mergeDirectoryStream(
 	*candidates = append(*candidates, entry)
 }
 
+func enrichStreamPopularity(target *Stream, source Stream) {
+	if source.Votes > target.Votes {
+		target.Votes = source.Votes
+	}
+	if source.ClickCount > target.ClickCount {
+		target.ClickCount = source.ClickCount
+	}
+}
+
 func enrichStreamMetadata(target *Stream, source Stream) {
 	if source.Votes > target.Votes || target.StationUUID == "" {
-		if source.Votes > target.Votes {
-			target.Votes = source.Votes
-		}
-		if source.ClickCount > target.ClickCount {
-			target.ClickCount = source.ClickCount
-		}
+		enrichStreamPopularity(target, source)
 		if source.Bitrate > 0 && target.Bitrate == 0 {
 			target.Bitrate = source.Bitrate
 		}
@@ -265,19 +269,59 @@ func compareStreamsByPopularity(left, right Stream) int {
 	return strings.Compare(strings.ToLower(left.Name), strings.ToLower(right.Name))
 }
 
-func ensureUniqueStreamIDs(streams []Stream) {
-	usedIDs := make(map[string]int, len(streams))
+func ensureUniqueStreamIDs(streams []Stream, defaultByURL map[string]int) {
+	assigned := make(map[string]struct{}, len(streams))
+	directoryIndices := make([]int, 0, len(streams))
+
 	for idx := range streams {
-		baseID := streams[idx].ID
-		if baseID == "" {
-			baseID = slugifyName(streams[idx].Name, fmt.Sprintf("station-%d", idx+1))
+		if _, isDefault := defaultByURL[normalizeStreamURL(streams[idx].URL)]; isDefault {
+			assignUniqueID(streams, idx, assigned)
 		}
-		count := usedIDs[baseID]
-		usedIDs[baseID] = count + 1
-		if count > 0 {
-			streams[idx].ID = fmt.Sprintf("%s-%d", baseID, count+1)
-		} else {
-			streams[idx].ID = baseID
+	}
+
+	for idx := range streams {
+		if streams[idx].IsCustom {
+			assignUniqueID(streams, idx, assigned)
+			continue
+		}
+		if _, isDefault := defaultByURL[normalizeStreamURL(streams[idx].URL)]; !isDefault {
+			directoryIndices = append(directoryIndices, idx)
+		}
+	}
+
+	slices.SortFunc(directoryIndices, func(leftIdx, rightIdx int) int {
+		left := streams[leftIdx]
+		right := streams[rightIdx]
+		if cmp := strings.Compare(left.StationUUID, right.StationUUID); cmp != 0 {
+			return cmp
+		}
+		if cmp := strings.Compare(normalizeStreamURL(left.URL), normalizeStreamURL(right.URL)); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(strings.ToLower(left.Name), strings.ToLower(right.Name))
+	})
+
+	for _, idx := range directoryIndices {
+		assignUniqueID(streams, idx, assigned)
+	}
+}
+
+func assignUniqueID(streams []Stream, idx int, assigned map[string]struct{}) {
+	baseID := streams[idx].ID
+	if baseID == "" {
+		baseID = slugifyName(streams[idx].Name, fmt.Sprintf("station-%d", idx+1))
+	}
+	if _, exists := assigned[baseID]; !exists {
+		streams[idx].ID = baseID
+		assigned[baseID] = struct{}{}
+		return
+	}
+	for suffix := 2; ; suffix++ {
+		candidate := fmt.Sprintf("%s-%d", baseID, suffix)
+		if _, exists := assigned[candidate]; !exists {
+			streams[idx].ID = candidate
+			assigned[candidate] = struct{}{}
+			return
 		}
 	}
 }
@@ -401,7 +445,7 @@ func normalizeStreamURL(rawURL string) string {
 		return strings.ToLower(strings.TrimRight(trimmed, "/"))
 	}
 	cleanPath := strings.TrimRight(parsed.Path, "/")
-	base := strings.ToLower(parsed.Host) + strings.ToLower(cleanPath)
+	base := strings.ToLower(parsed.Host) + cleanPath
 	if parsed.RawQuery != "" {
 		return base + "?" + parsed.RawQuery
 	}
