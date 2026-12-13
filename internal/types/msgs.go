@@ -53,6 +53,8 @@ type StartLofiStreamMsg struct {
 	StationQuery string
 }
 
+type LoadHomePageMsg struct{}
+
 type LofiDirectoryLoadedMsg struct {
 	Items []LofiStreamItem
 	Err   error

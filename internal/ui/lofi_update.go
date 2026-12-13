@@ -166,10 +166,8 @@ func (m Model) playMatchedLofiStream(streams []lofi.Stream, contextTracks []*typ
 }
 
 func (m Model) enterLofiStreamView() (Model, []lofi.Stream, []*types.PlaylistTrackObject, []tea.Cmd) {
-	if m.navigationCancel != nil {
-		m.navigationCancel()
-		m.navigationCancel = nil
-	}
+	m.cancelNavigation()
+	m.cancelLyrics()
 
 	streams := m.currentLofiStreams()
 	contextTracks, syncCmd := m.applyLofiStreamList(streams, false)

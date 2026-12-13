@@ -3,7 +3,6 @@ package ui
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"math"
 	"slices"
 	"strings"
@@ -155,23 +154,10 @@ func (m Model) Init() tea.Cmd {
 		return tea.Batch(m.Alert.Init(), startLofiCmd, tea.SetWindowTitle("yt-tracks"))
 	}
 
-	homePageFeed := func() tea.Msg {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		homePage, err := m.YtMusicClient.GetHomePage(ctx, &musicpb.GetHomePageRequest{})
-		if err != nil {
-			slog.Error(err.Error())
-			return types.HomePageResponseMsg{
-				Response: nil,
-				Err:      err,
-			}
-		}
-		return types.HomePageResponseMsg{
-			Response: homePage,
-			Err:      nil,
-		}
+	loadHomeCmd := func() tea.Msg {
+		return types.LoadHomePageMsg{}
 	}
-	return tea.Batch(m.Alert.Init(), SendLoadingCmd(), homePageFeed, tea.SetWindowTitle("yt-tracks"))
+	return tea.Batch(m.Alert.Init(), SendLoadingCmd(), loadHomeCmd, tea.SetWindowTitle("yt-tracks"))
 }
 
 func renderBreadcrumbs(items []types.Breadcrumb) string {
