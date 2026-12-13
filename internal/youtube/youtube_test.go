@@ -3,6 +3,7 @@ package youtube
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -101,6 +102,55 @@ func TestSearchAndDownloadMusic_ClearsStreamAndDuration(t *testing.T) {
 
 	if track.StreamAndDuration != nil {
 		t.Errorf("expected track.StreamAndDuration to be cleared to nil after playback call, got %+v", track.StreamAndDuration)
+	}
+}
+
+func TestSearchAndDownloadMusic_DirectURLBypassesYtDlp(t *testing.T) {
+	directURL := "https://play.streamafrica.net/lofiradio"
+	track := &types.PlaylistTrackObject{
+		Track:     &musicpb.Song{VideoId: "lofi:box-lofi", Title: "Box Lofi"},
+		IsLive:    true,
+		DirectURL: directURL,
+	}
+
+	coreDeps := &CoreDepsPath{
+		FFmpeg: "nonexistent-ffmpeg",
+		YtDlp:  "",
+	}
+
+	cmd := SearchAndDownloadMusic(context.Background(), track, coreDeps)
+	if cmd == nil {
+		t.Fatal("expected non-nil tea.Cmd")
+	}
+
+	rawMsg := cmd()
+	msg, ok := rawMsg.(types.SearchAndDownloadMusicMsg)
+	if !ok {
+		t.Fatalf("expected SearchAndDownloadMusicMsg, got %T", rawMsg)
+	}
+	if msg.Err == nil || !strings.Contains(msg.Err.Error(), "nonexistent-ffmpeg") {
+		t.Fatalf("expected ffmpeg start error proving yt-dlp was bypassed, got Err=%v", msg.Err)
+	}
+}
+
+func TestSearchAndDownloadMusic_EmptyFFmpegReturnsClearError(t *testing.T) {
+	track := &types.PlaylistTrackObject{
+		Track:     &musicpb.Song{VideoId: "lofi:box-lofi", Title: "Box Lofi"},
+		IsLive:    true,
+		DirectURL: "https://play.streamafrica.net/lofiradio",
+	}
+
+	cmd := SearchAndDownloadMusic(context.Background(), track, &CoreDepsPath{})
+	if cmd == nil {
+		t.Fatal("expected non-nil tea.Cmd")
+	}
+
+	msg, ok := cmd().(types.SearchAndDownloadMusicMsg)
+	if !ok {
+		t.Fatalf("expected SearchAndDownloadMusicMsg, got %T", msg)
+	}
+	if msg.Err == nil || !strings.Contains(msg.Err.Error(), "ffmpeg") {
+		t.Fatalf("expected descriptive ffmpeg error, got Err=%v", msg.Err)
 	}
 }
 

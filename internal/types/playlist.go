@@ -14,6 +14,8 @@ type PlaylistTrackObject struct {
 	StreamAndDuration *StreamAndDuration `json:"streamAndDuration"`
 	IsItFromQueue     bool               `json:"isItFromQueue"`
 	IsItFromSearch    bool               `json:"-"`
+	IsLive            bool               `json:"-"`
+	DirectURL         string             `json:"-"`
 }
 
 func (playlist PlaylistTrackObject) FilterValue() string {
@@ -28,4 +30,8 @@ func (playlist PlaylistTrackObject) Title() string {
 		return ""
 	}
 	return playlist.Track.Title
+}
+
+func (playlist PlaylistTrackObject) IsYouTubeTrack() bool {
+	return playlist.Track != nil && !playlist.IsLive && playlist.DirectURL == "" && playlist.Track.VideoId != ""
 }

@@ -22,8 +22,10 @@ import (
 	"github.com/smallnest/ringbuffer"
 )
 
-var otoContext *oto.Context
-var once sync.Once
+var (
+	otoContext *oto.Context
+	once       sync.Once
+)
 
 func getOtoContext() (*oto.Context, chan struct{}, error) {
 	var readyChan chan struct{}
@@ -75,11 +77,25 @@ func SearchAndDownloadMusic(
 				Err:     errors.New("failed to find necessary dependencies"),
 			}
 		}
+		if coreDepsPath.FFmpeg == "" {
+			return types.SearchAndDownloadMusicMsg{
+				Player:  nil,
+				VideoID: videoID,
+				Err:     errors.New("ffmpeg path is required for playback"),
+			}
+		}
 
 		var streamURL *types.StreamAndDuration
-		if streamAndDuration != nil && streamAndDuration.IsFresh(StreamURLMaxAge) {
+		switch {
+		case track.DirectURL != "":
+			streamURL = &types.StreamAndDuration{
+				URL:       track.DirectURL,
+				Duration:  "0",
+				FetchedAt: time.Now(),
+			}
+		case streamAndDuration != nil && streamAndDuration.IsFresh(StreamURLMaxAge):
 			streamURL = streamAndDuration
-		} else {
+		default:
 			result, err := GetStreamURLAndDuration(ctx, videoID, coreDepsPath.YtDlp)
 			if err != nil || result == nil {
 				if ctx.Err() != nil {
@@ -140,7 +156,6 @@ func SearchAndDownloadMusic(
 		)
 
 		ffmpegCmd, err := command.ExecCommand(ctx, coreDepsPath.FFmpeg, ffArgs...)
-
 		if err != nil {
 			_ = ffStderr.Close()
 			slog.Error(err.Error())
@@ -298,7 +313,6 @@ func GetStreamURLAndDuration(ctx context.Context, videoID string, ytdlpPath stri
 		logPath = *appConfig.DebugDir
 	}
 	ytDlpError, err := os.Create(filepath.Join(logPath, "yt-dlp-error.log"))
-
 	if err != nil {
 		slog.Error(err.Error())
 	}

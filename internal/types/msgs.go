@@ -49,6 +49,15 @@ type DBusMessage struct {
 
 type SearchingMsg struct{}
 
+type StartLofiStreamMsg struct {
+	StationQuery string
+}
+
+type LofiDirectoryLoadedMsg struct {
+	Items []LofiStreamItem
+	Err   error
+}
+
 type SearchResultMsg struct {
 	Result *SearchResponse
 	Err    error

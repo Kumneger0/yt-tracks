@@ -34,6 +34,10 @@ var (
 	dimmerStyle = lipgloss.NewStyle().
 			Foreground(textDim)
 
+	noLyricsStyle = lipgloss.NewStyle().
+			Foreground(textDim).
+			Italic(true)
+
 	titleStyle = lipgloss.NewStyle().
 			Foreground(accentColor).
 			Bold(true)

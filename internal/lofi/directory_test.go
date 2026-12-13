@@ -1,0 +1,81 @@
+package lofi
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+func TestFetchDirectoryFromMirrors(t *testing.T) {
+	t.Parallel()
+
+	failingMirror := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
+		http.Error(writer, "upstream failure", http.StatusInternalServerError)
+	}))
+	defer failingMirror.Close()
+
+	var seenUserAgent atomic.Value
+	healthyMirror := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
+		seenUserAgent.Store(req.Header.Get("User-Agent"))
+		writer.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(req.URL.Path, "/bytag/lofi"):
+			_, _ = writer.Write([]byte(`[
+				{"stationuuid":"u1","name":"Lofi 24/7","url_resolved":"https://stream.example/lofi.mp3","tags":"chillout, lofi","codec":"MP3","bitrate":128,"votes":1361,"clickcount":115,"lastcheckok":1,"hls":0},
+				{"stationuuid":"u2","name":"france info (lofi)","url_resolved":"https://stream.example/news.mp3","tags":"news, talk, lofi","codec":"MP3","bitrate":128,"votes":5153,"clickcount":22,"lastcheckok":1,"hls":0},
+				{"stationuuid":"u3","name":"Broken Stream","url_resolved":"https://stream.example/broken.mp3","tags":"lofi","codec":"MP3","bitrate":128,"votes":500,"clickcount":20,"lastcheckok":0,"hls":0},
+				{"stationuuid":"u4","name":"HLS Stream","url_resolved":"https://stream.example/hls.m3u8","tags":"lofi","codec":"AAC","bitrate":128,"votes":500,"clickcount":20,"lastcheckok":1,"hls":1},
+				{"stationuuid":"u5","name":"Low Bitrate","url_resolved":"https://stream.example/low.mp3","tags":"lofi","codec":"MP3","bitrate":32,"votes":500,"clickcount":20,"lastcheckok":1,"hls":0},
+				{"stationuuid":"u6","name":"Zero Votes","url_resolved":"https://stream.example/new.mp3","tags":"lofi","codec":"MP3","bitrate":128,"votes":3,"clickcount":1,"lastcheckok":1,"hls":0}
+			]`))
+		case strings.Contains(req.URL.Path, "/bytag/lo-fi"):
+			_, _ = writer.Write([]byte(`[
+				{"stationuuid":"u7","name":"Epic Jazzhop","url_resolved":"https://stream.example/jazzhop.mp3","tags":"jazz, hiphop, lo-fi","codec":"MP3","bitrate":192,"votes":240,"clickcount":5,"lastcheckok":1,"hls":0},
+				{"stationuuid":"u1-dup","name":"Lofi 24/7","url_resolved":"https://stream.example/lofi.mp3/","tags":"lofi","codec":"MP3","bitrate":128,"votes":900,"clickcount":10,"lastcheckok":1,"hls":0}
+			]`))
+		default:
+			_, _ = writer.Write([]byte(`[]`))
+		}
+	}))
+	defer healthyMirror.Close()
+
+	stations, err := fetchDirectoryFromMirrors(
+		context.Background(),
+		healthyMirror.Client(),
+		[]string{failingMirror.URL, healthyMirror.URL},
+	)
+	if err != nil {
+		t.Fatalf("fetchDirectoryFromMirrors returned error: %v", err)
+	}
+	if len(stations) != 2 {
+		t.Fatalf("expected 2 clean stations, got %d (%+v)", len(stations), stations)
+	}
+	if stations[0].Name != testLofi247Name || stations[0].Votes != 1361 || stations[0].Description != testChilloutTag {
+		t.Fatalf("unexpected first station: %+v", stations[0])
+	}
+	if stations[1].Name != "Epic Jazzhop" || stations[1].Bitrate != 192 {
+		t.Fatalf("unexpected second station: %+v", stations[1])
+	}
+	if agent, _ := seenUserAgent.Load().(string); agent != radioBrowserUserAgent {
+		t.Fatalf("User-Agent = %q, want %q", agent, radioBrowserUserAgent)
+	}
+}
+
+func TestReportStationClickToMirrors(t *testing.T) {
+	t.Parallel()
+
+	var hitPath atomic.Value
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
+		hitPath.Store(req.URL.Path)
+		writer.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	reportStationClickToMirrors(context.Background(), server.Client(), []string{server.URL}, "abc-123")
+	if got, _ := hitPath.Load().(string); got != "/json/url/abc-123" {
+		t.Fatalf("click endpoint path = %q, want %q", got, "/json/url/abc-123")
+	}
+}

@@ -14,62 +14,35 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/charmbracelet/bubbles/list"
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/gofrs/flock"
 	"github.com/kumneger0/yt-tracks/internal/backend"
 	"github.com/kumneger0/yt-tracks/internal/config"
+	"github.com/kumneger0/yt-tracks/internal/lofi"
 	logSetup "github.com/kumneger0/yt-tracks/internal/logger"
-	"github.com/kumneger0/yt-tracks/internal/queue"
-	"github.com/kumneger0/yt-tracks/internal/youtube"
-	ytMusicClient "github.com/kumneger0/yt-tracks/internal/yt-music-client"
-	"go.dalton.dog/bubbleup"
-
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/spf13/cobra"
-	"golang.org/x/term"
-
-	"github.com/charmbracelet/bubbles/list"
-	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/kumneger0/yt-tracks/internal/mpris"
+	"github.com/kumneger0/yt-tracks/internal/queue"
 	"github.com/kumneger0/yt-tracks/internal/types"
 	"github.com/kumneger0/yt-tracks/internal/ui"
+	"github.com/kumneger0/yt-tracks/internal/youtube"
+	ytMusicClient "github.com/kumneger0/yt-tracks/internal/yt-music-client"
+	"github.com/spf13/cobra"
+	"go.dalton.dog/bubbleup"
+	"golang.org/x/term"
 )
 
-var (
-	Program *tea.Program
-)
+var Program *tea.Program
 
 func newRootCmd(version string, debug bool) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "yt-tracks",
 		Short: "youtube music player",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			lockFilePath := filepath.Join(os.TempDir(), "yt-tracks.lock")
-
-			fileLock := flock.New(lockFilePath)
-			locked, err := fileLock.TryLock()
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "Error trying to acquire lock: %v\n", err)
-				os.Exit(1)
-			}
-
-			if !locked {
-				showAnotherProcessIsRunning(lockFilePath)
-				os.Exit(1)
-			}
-			defer func() {
-				if err := fileLock.Unlock(); err != nil {
-					fmt.Fprintf(os.Stderr, "Warning: could not unlock file: %v\n", err)
-				}
-				_ = os.Remove(lockFilePath)
-			}()
-
-			if runtime.GOOS != "windows" {
-				pid := os.Getpid()
-				if err := os.WriteFile(lockFilePath, []byte(strconv.Itoa(pid)), 0644); err != nil {
-					fmt.Fprintf(os.Stderr, "Warning: could not write PID to lock file: %v\n", err)
-				}
-			}
-			return root(cmd)
+			return runWithLock(func() error {
+				return runApp(cmd, appOptions{})
+			})
 		},
 		PersistentPostRun: func(cmd *cobra.Command, args []string) {
 			if memFile != "" && debug {
@@ -93,7 +66,39 @@ func newRootCmd(version string, debug bool) *cobra.Command {
 	cmd.AddCommand(ManCmd(cmd))
 	cmd.AddCommand(newExtractCookieCmd())
 	cmd.AddCommand(newSetupCmd())
+	cmd.AddCommand(newLofiStreamCmd())
 	return cmd
+}
+
+func runWithLock(runFn func() error) error {
+	lockFilePath := filepath.Join(os.TempDir(), "yt-tracks.lock")
+
+	fileLock := flock.New(lockFilePath)
+	locked, err := fileLock.TryLock()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error trying to acquire lock: %v\n", err)
+		os.Exit(1)
+	}
+
+	if !locked {
+		showAnotherProcessIsRunning(lockFilePath)
+		os.Exit(1)
+	}
+	defer func() {
+		if unlockErr := fileLock.Unlock(); unlockErr != nil {
+			fmt.Fprintf(os.Stderr, "Warning: could not unlock file: %v\n", unlockErr)
+		}
+		_ = os.Remove(lockFilePath)
+	}()
+
+	if runtime.GOOS != "windows" {
+		pid := os.Getpid()
+		if writeErr := os.WriteFile(lockFilePath, []byte(strconv.Itoa(pid)), 0o644); writeErr != nil {
+			fmt.Fprintf(os.Stderr, "Warning: could not write PID to lock file: %v\n", writeErr)
+		}
+	}
+
+	return runFn()
 }
 
 func isProcessRunning(pid int) bool {
@@ -183,7 +188,6 @@ func getCLIFlags(cmd *cobra.Command) *CLIFlags {
 	}
 
 	cookiesFile, err := cmd.Flags().GetString("cookies")
-
 	if err != nil {
 		slog.Error(err.Error())
 	}
@@ -204,7 +208,12 @@ func getCLIFlags(cmd *cobra.Command) *CLIFlags {
 	}
 }
 
-func root(cmd *cobra.Command) error {
+type appOptions struct {
+	startLofi   bool
+	lofiStation string
+}
+
+func runApp(cmd *cobra.Command, opts appOptions) error {
 	if isSetup, _ := cmd.Flags().GetBool("setup"); isSetup {
 		ctx, cancel := context.WithTimeout(cmd.Context(), 10*time.Minute)
 		defer cancel()
@@ -219,7 +228,7 @@ func root(cmd *cobra.Command) error {
 	}
 	defer appBackend.Stop()
 
-	if err := os.MkdirAll(flags.DebugDir, 0755); err != nil {
+	if err := os.MkdirAll(flags.DebugDir, 0o755); err != nil {
 		return fmt.Errorf("failed to create debug directory '%s': %w", flags.DebugDir, err)
 	}
 
@@ -251,6 +260,7 @@ func root(cmd *cobra.Command) error {
 		CacheDir:      &flags.CacheDir,
 		YtDlpArgs:     &ytDlpArgs,
 		SkipOnNoMatch: flags.ConfigFromFile.SkipOnNoMatch,
+		LofiStreams:   flags.ConfigFromFile.LofiStreams,
 	})
 
 	logger := logSetup.Init(flags.DebugDir)
@@ -298,15 +308,25 @@ func root(cmd *cobra.Command) error {
 		return fmt.Errorf("failed to get terminal size: %w", err)
 	}
 
+	initialBreadcrumbs := []types.Breadcrumb{{Name: ui.TitleHome, Icon: ui.HomeIcon}}
+	initialViewMode := ui.HomePageMode
+	if opts.startLofi {
+		initialBreadcrumbs = []types.Breadcrumb{{Name: ui.LofiStreamTitle, Icon: ui.LofiIcon}}
+		initialViewMode = ui.NormalMode
+	}
+
 	model := ui.Model{
-		BreadcrumbItems: []types.Breadcrumb{{Name: "Home", Icon: "⌂"}},
-		FocusedOn:       ui.SideView,
-		DBusConn:        ins,
-		MainViewMode:    ui.HomePageMode,
-		YtMusicClient:   client,
-		CoreDepsPath:    coreDepsPath,
-		Width:           termWidth - 4,
-		Height:          termHeight - 4,
+		BreadcrumbItems:    initialBreadcrumbs,
+		FocusedOn:          ui.SideView,
+		DBusConn:           ins,
+		MainViewMode:       initialViewMode,
+		YtMusicClient:      client,
+		CoreDepsPath:       coreDepsPath,
+		Width:              termWidth - 4,
+		Height:             termHeight - 4,
+		StartInLofiMode:    opts.startLofi,
+		InitialLofiStation: opts.lofiStation,
+		CustomLofiStreams:  lofi.CustomStreams(flags.ConfigFromFile.LofiStreams),
 	}
 
 	dims := ui.CalculateLayoutDimensions(&model)
@@ -327,7 +347,11 @@ func root(cmd *cobra.Command) error {
 	model.RelatedList.Title = "Related"
 	ui.RemoveListDefaults(&model.RelatedList)
 
-	sideBarItems := []struct{ name, icon string }{{name: "Home", icon: "⌂"}, {name: "Library", icon: "🔖"}}
+	sideBarItems := []struct{ name, icon string }{
+		{name: ui.TitleHome, icon: ui.HomeIcon},
+		{name: ui.TitleLibrary, icon: ui.BookmarkIcon},
+		{name: ui.LofiStreamTitle, icon: ui.LofiIcon},
+	}
 	var SideBarMenuList []list.Item
 	for _, item := range sideBarItems {
 		SideBarMenuList = append(SideBarMenuList, types.SidebarItem{
@@ -372,7 +396,6 @@ func root(cmd *cobra.Command) error {
 	}
 
 	err = runProgram(manager, messageChan)
-
 	if err != nil {
 		slog.Error(err.Error())
 	}
@@ -477,12 +500,12 @@ func Execute(version string, debug bool) error {
 	}
 
 	defaultDebugDir := filepath.Join(config.GetStateDir(runtime.GOOS), "logs")
-	cmd.Flags().StringP("debug-dir", "d", defaultDebugDir, "a path to store app logs")
-	cmd.Flags().StringP("cache-dir", "c", config.GetCacheDir(runtime.GOOS), "a path to store app cache")
-	cmd.Flags().Bool("disable-cache", false, "disable cache")
+	cmd.PersistentFlags().StringP("debug-dir", "d", defaultDebugDir, "a path to store app logs")
+	cmd.PersistentFlags().StringP("cache-dir", "c", config.GetCacheDir(runtime.GOOS), "a path to store app cache")
+	cmd.PersistentFlags().Bool("disable-cache", false, "disable cache")
 
-	cmd.Flags().String("cookies-from-browser", "", "The name of the browser to load cookies from; passed to yt-dlp (check out yt-dlp docs for supported browsers)")
-	cmd.Flags().String("cookies", "", "Path to a cookies file passed to yt-dlp (check out yt-dlp docs to learn more about this flag)")
+	cmd.PersistentFlags().String("cookies-from-browser", "", "The name of the browser to load cookies from; passed to yt-dlp (check out yt-dlp docs for supported browsers)")
+	cmd.PersistentFlags().String("cookies", "", "Path to a cookies file passed to yt-dlp (check out yt-dlp docs to learn more about this flag)")
 	cmd.Flags().Bool("setup", false, "extract and verify the local backend runtime")
 
 	if err := cmd.Execute(); err != nil {
