@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "connectrpc>=0.14.0",
-    "protobuf==7.36.2",
+    "protobuf==7.37.0",
     "python-dotenv>=1.2.2",
     "uvicorn==0.56.0",
     "ytmusicapi>=1.12.2",
