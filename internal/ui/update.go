@@ -332,11 +332,16 @@ func (m Model) handleSearchAndDownloadMusicMessage(msg types.SearchAndDownloadMu
 		_ = msg.Player.Close()
 		return m, nil
 	}
-	if m.SelectedTrack.Track.DurationSeconds == 0 && msg.StreamAndDuration.Duration != "" {
-		if duration, err := strconv.ParseInt(msg.StreamAndDuration.Duration, 10, 64); err == nil {
-			m.SelectedTrack.Track.DurationSeconds = int32(duration)
-		} else {
-			slog.Error(err.Error())
+	if msg.StreamAndDuration != nil {
+		if m.SelectedTrack.Track.DurationSeconds == 0 && msg.StreamAndDuration.Duration != "" {
+			if duration, err := strconv.ParseInt(msg.StreamAndDuration.Duration, 10, 64); err == nil {
+				m.SelectedTrack.Track.DurationSeconds = int32(duration)
+			} else {
+				slog.Error(err.Error())
+			}
+		}
+		if msg.StreamAndDuration.ViewCount > 0 {
+			m.SelectedTrack.viewCount = msg.StreamAndDuration.ViewCount
 		}
 	}
 	var likedCmd tea.Cmd
@@ -2602,8 +2607,13 @@ func (m Model) PlaySelectedMusic(selectedMusic types.PlaylistTrackObject) (Model
 	}
 	m.PendingLofiStation = ""
 	m.PlayedSeconds = 0
+	var initialViewCount int64
+	if selectedMusic.StreamAndDuration != nil && selectedMusic.StreamAndDuration.ViewCount > 0 {
+		initialViewCount = selectedMusic.StreamAndDuration.ViewCount
+	}
 	m.SelectedTrack = &SelectedTrack{
 		isLiked:             false,
+		viewCount:           initialViewCount,
 		PlaylistTrackObject: selectedMusic,
 	}
 

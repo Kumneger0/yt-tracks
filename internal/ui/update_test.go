@@ -1999,3 +1999,56 @@ func TestInit_PrefetchesLofiDirectory(t *testing.T) {
 		t.Fatal("expected Init() batch to include types.LoadLofiDirectoryMsg")
 	}
 }
+
+func TestSelectedTrackViewCount_PrefetchedAndDownloaded(t *testing.T) {
+	t.Parallel()
+
+	model := newTestModel()
+	prefetchedTrack := types.PlaylistTrackObject{
+		Track: &musicpb.Song{
+			VideoId: testVideoID1,
+			Title:   testSongTitle,
+		},
+		StreamAndDuration: &types.StreamAndDuration{
+			URL:       "https://example.com/audio.webm",
+			Duration:  "200",
+			ViewCount: 4_500_000,
+			FetchedAt: time.Now(),
+		},
+	}
+
+	playedModel, _ := model.PlaySelectedMusic(prefetchedTrack)
+	if playedModel.SelectedTrack == nil || playedModel.SelectedTrack.viewCount != 4_500_000 {
+		t.Fatalf("expected prefetched viewCount 4500000, got %+v", playedModel.SelectedTrack)
+	}
+	if !strings.Contains(playedModel.View(), "4.5M views") {
+		t.Fatalf("expected View to render 4.5M views, got %q", playedModel.View())
+	}
+
+	nextTrack := types.PlaylistTrackObject{
+		Track: &musicpb.Song{
+			VideoId: "vid-next",
+			Title:   "Next Song",
+		},
+	}
+	switchedModel, _ := playedModel.PlaySelectedMusic(nextTrack)
+	if switchedModel.SelectedTrack == nil || switchedModel.SelectedTrack.viewCount != 0 {
+		t.Fatalf("expected viewCount reset to 0 on track switch, got %+v", switchedModel.SelectedTrack)
+	}
+
+	res, _ := switchedModel.Update(types.SearchAndDownloadMusicMsg{
+		Player:  &types.Player{},
+		VideoID: "vid-next",
+		StreamAndDuration: &types.StreamAndDuration{
+			Duration:  "180",
+			ViewCount: 12_300,
+		},
+	})
+	downloaded := res.(Model)
+	if downloaded.SelectedTrack == nil || downloaded.SelectedTrack.viewCount != 12_300 {
+		t.Fatalf("expected downloaded viewCount 12300, got %+v", downloaded.SelectedTrack)
+	}
+	if !strings.Contains(downloaded.View(), "12.3K views") {
+		t.Fatalf("expected View to render 12.3K views, got %q", downloaded.View())
+	}
+}

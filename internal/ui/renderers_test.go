@@ -226,3 +226,100 @@ func TestExtractItemDisplayInfo_LofiStreamPopularity(t *testing.T) {
 	_, _, curatedSub := extractItemDisplayInfo(curated, nil)
 	assert.Equal(t, "Curated · Study beats", curatedSub)
 }
+
+func TestFormatViewCount(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		count int64
+		want  string
+	}{
+		{name: "negative", count: -5, want: ""},
+		{name: "zero", count: 0, want: ""},
+		{name: "one", count: 1, want: "1"},
+		{name: "hundreds", count: 950, want: "950"},
+		{name: "exact thousand", count: 1_000, want: "1K"},
+		{name: "fractional thousand", count: 1_450, want: "1.4K"},
+		{name: "exact million", count: 1_000_000, want: "1M"},
+		{name: "fractional million", count: 12_500_000, want: "12.5M"},
+		{name: "exact billion", count: 1_022_638_641, want: "1B"},
+		{name: "fractional billion", count: 3_700_000_000, want: "3.7B"},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, testCase.want, formatViewCount(testCase.count))
+		})
+	}
+}
+
+func TestRenderNowPlaying_ViewCount(t *testing.T) {
+	t.Parallel()
+
+	withViews := &Model{
+		Width: 100,
+		SelectedTrack: &SelectedTrack{
+			viewCount: 1_022_638_641,
+			PlaylistTrackObject: types.PlaylistTrackObject{
+				Track: &musicpb.Song{
+					VideoId:         "vid1",
+					Title:           "Normal Track",
+					DurationSeconds: 180,
+				},
+			},
+		},
+	}
+	outWithViews := renderNowPlaying(withViews, 30*time.Second, 180*time.Second)
+	assert.Contains(t, outWithViews, "· 1B views")
+
+	singleView := &Model{
+		Width: 100,
+		SelectedTrack: &SelectedTrack{
+			viewCount: 1,
+			PlaylistTrackObject: types.PlaylistTrackObject{
+				Track: &musicpb.Song{
+					VideoId:         "vid2",
+					Title:           "Rare Track",
+					DurationSeconds: 180,
+				},
+			},
+		},
+	}
+	outSingle := renderNowPlaying(singleView, 10*time.Second, 180*time.Second)
+	assert.Contains(t, outSingle, "· 1 view")
+	assert.NotContains(t, outSingle, "1 views")
+
+	noViews := &Model{
+		Width: 100,
+		SelectedTrack: &SelectedTrack{
+			viewCount: 0,
+			PlaylistTrackObject: types.PlaylistTrackObject{
+				Track: &musicpb.Song{
+					VideoId:         "vid3",
+					Title:           "No Views Track",
+					DurationSeconds: 180,
+				},
+			},
+		},
+	}
+	outNoViews := renderNowPlaying(noViews, 10*time.Second, 180*time.Second)
+	assert.NotContains(t, outNoViews, "view")
+
+	liveStream := &Model{
+		Width: 100,
+		SelectedTrack: &SelectedTrack{
+			viewCount: 5000,
+			PlaylistTrackObject: types.PlaylistTrackObject{
+				Track: &musicpb.Song{
+					VideoId: testBoxLofiVidID,
+					Title:   testBoxLofiTitle,
+				},
+				IsLive: true,
+			},
+		},
+	}
+	outLive := renderNowPlaying(liveStream, 10*time.Second, 0)
+	assert.NotContains(t, outLive, "views")
+}

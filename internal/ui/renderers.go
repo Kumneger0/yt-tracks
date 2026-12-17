@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -385,15 +386,40 @@ func renderNowPlaying(model *Model, currentPosition, totalDuration time.Duration
 	}
 
 	timeInfo := dimStyle.Render(fmt.Sprintf("  %s / %s", formatTime(currentPosition), formatTime(totalDuration)))
+	var viewInfo string
+	if formattedViews := formatViewCount(selectedTrack.viewCount); formattedViews != "" {
+		viewLabel := "views"
+		if selectedTrack.viewCount == 1 {
+			viewLabel = "view"
+		}
+		viewInfo = dimStyle.Render(fmt.Sprintf("  · %s %s", formattedViews, viewLabel))
+	}
 	likeInfo := lipgloss.NewStyle().Foreground(lipgloss.Color("#F87171")).Render(likedIndicator)
 
-	return fmt.Sprintf("%s%s%s%s\n%s%s\n",
+	return fmt.Sprintf("%s%s%s%s%s\n%s%s\n",
 		trackInfo,
 		artistInfo,
 		timeInfo,
+		viewInfo,
 		likeInfo,
 		filled, empty,
 	)
+}
+
+func formatViewCount(count int64) string {
+	if count <= 0 {
+		return ""
+	}
+	switch {
+	case count >= 1_000_000_000:
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(count)/1_000_000_000), ".0") + "B"
+	case count >= 1_000_000:
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(count)/1_000_000), ".0") + "M"
+	case count >= 1_000:
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(count)/1_000), ".0") + "K"
+	default:
+		return strconv.FormatInt(count, 10)
+	}
 }
 
 func renderPlayerControls(model *Model) string {

@@ -242,10 +242,14 @@ func TestHelperYtDlpProcess(t *testing.T) {
 	if os.Getenv("GO_WANT_HELPER_PROCESS") != "1" {
 		return
 	}
-	if os.Getenv("YT_DLP_HELPER_MODE") == "fail" {
+	switch os.Getenv("YT_DLP_HELPER_MODE") {
+	case "fail":
 		os.Exit(1)
+	case "null_views":
+		fmt.Print(`{"url":"https://example.com/audio.webm","duration":123,"view_count":null,"http_headers":{"User-Agent":"test"}}`)
+		os.Exit(0)
 	}
-	fmt.Print(`{"url":"https://example.com/audio.webm","duration":123,"http_headers":{"User-Agent":"test"}}`)
+	fmt.Print(`{"url":"https://example.com/audio.webm","duration":123,"view_count":1022638641,"http_headers":{"User-Agent":"test"}}`)
 	os.Exit(0)
 }
 
@@ -277,6 +281,9 @@ func TestGetStreamURLAndDuration_NoDeadlineOnPrimaryOrFallback(t *testing.T) {
 	}
 	if result == nil || result.URL != "https://example.com/audio.webm" {
 		t.Fatalf("unexpected stream result: %+v", result)
+	}
+	if result.ViewCount != 1022638641 {
+		t.Fatalf("ViewCount = %d, want 1022638641", result.ViewCount)
 	}
 	if calls != 2 {
 		t.Fatalf("expected 2 yt-dlp invocations (primary + fallback), got %d", calls)
@@ -310,5 +317,39 @@ func TestGetStreamURLAndDuration_CanceledSkipsFallback(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("expected fallback to be skipped after cancellation (1 call), got %d", calls)
+	}
+}
+
+func TestGetStreamURLAndDuration_ParsesAndDefaultsViewCount(t *testing.T) {
+	origExec := execYtDlpCommand
+	t.Cleanup(func() {
+		execYtDlpCommand = origExec
+	})
+
+	tests := []struct {
+		name      string
+		mode      string
+		wantViews int64
+	}{
+		{name: "parses numeric view_count", mode: "ok", wantViews: 1022638641},
+		{name: "handles null view_count", mode: "null_views", wantViews: 0},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			execYtDlpCommand = func(execCtx context.Context, _ string, _ ...string) (*exec.Cmd, error) {
+				cmd := exec.CommandContext(execCtx, os.Args[0], "-test.run=TestHelperYtDlpProcess")
+				cmd.Env = append(os.Environ(), "GO_WANT_HELPER_PROCESS=1", "YT_DLP_HELPER_MODE="+testCase.mode)
+				return cmd, nil
+			}
+
+			result, err := GetStreamURLAndDuration(context.Background(), "vid123", "yt-dlp")
+			if err != nil {
+				t.Fatalf("GetStreamURLAndDuration returned unexpected error: %v", err)
+			}
+			if result.ViewCount != testCase.wantViews {
+				t.Fatalf("ViewCount = %d, want %d", result.ViewCount, testCase.wantViews)
+			}
+		})
 	}
 }
