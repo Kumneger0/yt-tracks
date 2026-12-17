@@ -3,7 +3,6 @@ package ui
 import (
 	"context"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 	"time"
@@ -261,10 +260,18 @@ func (m Model) View() string {
 	return m.Alert.Render(combinedView)
 }
 
-func formatTime(d time.Duration) string {
-	totalSeconds := int(time.Duration(math.Max(float64(d), 0)).Seconds())
-	minutes := totalSeconds / 60
+func formatTime(duration time.Duration) string {
+	return formatTimeWithHours(duration, false)
+}
+
+func formatTimeWithHours(duration time.Duration, forceHours bool) string {
+	totalSeconds := int64(max(duration, 0) / time.Second)
+	hours := totalSeconds / 3600
+	minutes := (totalSeconds % 3600) / 60
 	seconds := totalSeconds % 60
+	if forceHours || hours > 0 {
+		return fmt.Sprintf("%02d:%02d:%02d", hours, minutes, seconds)
+	}
 	return fmt.Sprintf("%02d:%02d", minutes, seconds)
 }
 

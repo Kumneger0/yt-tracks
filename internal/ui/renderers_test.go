@@ -323,3 +323,70 @@ func TestRenderNowPlaying_ViewCount(t *testing.T) {
 	outLive := renderNowPlaying(liveStream, 10*time.Second, 0)
 	assert.NotContains(t, outLive, "views")
 }
+
+func TestFormatTime(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		duration   time.Duration
+		forceHours bool
+		want       string
+	}{
+		{name: "negative", duration: -5 * time.Second, want: "00:00"},
+		{name: "zero", duration: 0, want: "00:00"},
+		{name: "under one hour", duration: 75 * time.Second, want: "01:15"},
+		{name: "just under one hour", duration: 59*time.Minute + 59*time.Second, want: "59:59"},
+		{name: "exact one hour", duration: time.Hour, want: "01:00:00"},
+		{name: "hundred minutes", duration: 100 * time.Minute, want: "01:40:00"},
+		{name: "multi-digit hours", duration: 12*time.Hour + 3*time.Minute + 4*time.Second, want: "12:03:04"},
+		{name: "forced hours under one hour", duration: 30 * time.Second, forceHours: true, want: "00:00:30"},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			if testCase.forceHours {
+				assert.Equal(t, testCase.want, formatTimeWithHours(testCase.duration, true))
+				return
+			}
+			assert.Equal(t, testCase.want, formatTime(testCase.duration))
+		})
+	}
+}
+
+func TestRenderNowPlaying_LongDuration(t *testing.T) {
+	t.Parallel()
+
+	longTrack := &Model{
+		Width: 100,
+		SelectedTrack: &SelectedTrack{
+			PlaylistTrackObject: types.PlaylistTrackObject{
+				Track: &musicpb.Song{
+					VideoId:         "long-vid",
+					Title:           "100 Minute Mix",
+					DurationSeconds: 6000,
+				},
+			},
+		},
+	}
+	songOut := renderNowPlaying(longTrack, 30*time.Second, 100*time.Minute)
+	assert.Contains(t, songOut, "00:00:30 / 01:40:00")
+	assert.NotContains(t, songOut, "100:00")
+
+	liveStream := &Model{
+		Width: 100,
+		SelectedTrack: &SelectedTrack{
+			PlaylistTrackObject: types.PlaylistTrackObject{
+				Track: &musicpb.Song{
+					VideoId: testBoxLofiVidID,
+					Title:   testBoxLofiTitle,
+				},
+				IsLive: true,
+			},
+		},
+	}
+	liveOut := renderNowPlaying(liveStream, 100*time.Minute, 0)
+	assert.Contains(t, liveOut, "01:40:00")
+	assert.NotContains(t, liveOut, "100:00")
+}

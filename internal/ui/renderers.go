@@ -385,7 +385,12 @@ func renderNowPlaying(model *Model, currentPosition, totalDuration time.Duration
 		)
 	}
 
-	timeInfo := dimStyle.Render(fmt.Sprintf("  %s / %s", formatTime(currentPosition), formatTime(totalDuration)))
+	showHours := currentPosition >= time.Hour || totalDuration >= time.Hour
+	timeInfo := dimStyle.Render(fmt.Sprintf(
+		"  %s / %s",
+		formatTimeWithHours(currentPosition, showHours),
+		formatTimeWithHours(totalDuration, showHours),
+	))
 	var viewInfo string
 	if formattedViews := formatViewCount(selectedTrack.viewCount); formattedViews != "" {
 		viewLabel := "views"
