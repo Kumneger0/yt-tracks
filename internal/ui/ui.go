@@ -76,6 +76,13 @@ const (
 	PlaybackContextLofi
 )
 
+const (
+	defaultVolume = 100
+	minVolume     = 0
+	maxVolume     = 100
+	volumeStep    = 5
+)
+
 type SelectedTrack struct {
 	types.PlaylistTrackObject
 	isLiked   bool
@@ -139,6 +146,8 @@ type Model struct {
 	LofiDirectoryLoaded  bool
 	LofiDirectoryLoading bool
 	PendingLofiStation   string
+	Volume               *int
+	IsMuted              bool
 }
 
 type Instance struct {
@@ -390,4 +399,18 @@ func removeListDefaults(listToRemoveDefaults *list.Model) {
 
 func (m *Model) IsPlaying() bool {
 	return m != nil && m.PlayerProcess != nil && m.PlayerProcess.OtoPlayer != nil && m.PlayerProcess.OtoPlayer.IsPlaying()
+}
+
+func (m *Model) currentVolume() int {
+	if m == nil || m.Volume == nil {
+		return defaultVolume
+	}
+	return min(max(*m.Volume, minVolume), maxVolume)
+}
+
+func (m *Model) effectiveVolumeFloat() float64 {
+	if m != nil && m.IsMuted {
+		return 0
+	}
+	return float64(m.currentVolume()) / float64(maxVolume)
 }

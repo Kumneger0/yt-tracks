@@ -390,3 +390,69 @@ func TestRenderNowPlaying_LongDuration(t *testing.T) {
 	assert.Contains(t, liveOut, "01:40:00")
 	assert.NotContains(t, liveOut, "100:00")
 }
+
+func TestFormatVolumeIndicator(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		volume int
+		muted  bool
+		want   string
+	}{
+		{name: "muted overrides volume", volume: 80, muted: true, want: "🔇 Muted"},
+		{name: "zero volume", volume: 0, muted: false, want: "🔇 0%"},
+		{name: "low volume", volume: 20, muted: false, want: "🔈 20%"},
+		{name: "medium volume", volume: 50, muted: false, want: "🔉 50%"},
+		{name: "high volume", volume: 100, muted: false, want: "🔊 100%"},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, testCase.want, formatVolumeIndicator(testCase.volume, testCase.muted))
+		})
+	}
+}
+
+func TestRenderNowPlaying_VolumeAndMute(t *testing.T) {
+	t.Parallel()
+
+	vol75 := 75
+	songModel := &Model{
+		Width:  100,
+		Volume: &vol75,
+		SelectedTrack: &SelectedTrack{
+			PlaylistTrackObject: types.PlaylistTrackObject{
+				Track: &musicpb.Song{
+					VideoId:         testVideoID1,
+					Title:           "Track",
+					DurationSeconds: 180,
+				},
+			},
+		},
+	}
+	assert.Contains(t, renderNowPlaying(songModel, 10*time.Second, 180*time.Second), "🔊 75%")
+
+	songModel.IsMuted = true
+	assert.Contains(t, renderNowPlaying(songModel, 10*time.Second, 180*time.Second), "🔇 Muted")
+
+	vol40 := 40
+	liveModel := &Model{
+		Width:  100,
+		Volume: &vol40,
+		SelectedTrack: &SelectedTrack{
+			PlaylistTrackObject: types.PlaylistTrackObject{
+				Track: &musicpb.Song{
+					VideoId: testBoxLofiVidID,
+					Title:   testBoxLofiTitle,
+				},
+				IsLive: true,
+			},
+		},
+	}
+	assert.Contains(t, renderNowPlaying(liveModel, 15*time.Second, 0), "🔉 40%")
+
+	liveModel.IsMuted = true
+	assert.Contains(t, renderNowPlaying(liveModel, 15*time.Second, 0), "🔇 Muted")
+}

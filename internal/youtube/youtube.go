@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -57,11 +58,22 @@ type CoreDepsPath struct {
 
 const StreamURLMaxAge = 20 * time.Minute
 
+func clampVolume(volume float64) float64 {
+	if math.IsNaN(volume) || volume < 0 {
+		return 0
+	}
+	if volume > 1 {
+		return 1
+	}
+	return volume
+}
+
 //nolint:gocyclo
 func SearchAndDownloadMusic(
 	ctx context.Context,
 	track *types.PlaylistTrackObject,
 	coreDepsPath *CoreDepsPath,
+	initialVolume float64,
 ) tea.Cmd {
 	return func() tea.Msg {
 		if track == nil || track.Track == nil {
@@ -244,6 +256,7 @@ func SearchAndDownloadMusic(
 
 		player := otoCtx.NewPlayer(counter)
 		player.SetBufferSize(0)
+		player.SetVolume(clampVolume(initialVolume))
 		player.Play()
 
 		var once sync.Once
@@ -270,6 +283,7 @@ func SearchAndDownloadMusic(
 				OtoPlayer:         player,
 				ByteCounterReader: counter,
 				Close:             cleanup,
+				SetVolumeFunc:     player.SetVolume,
 			},
 			VideoID:           videoID,
 			StreamAndDuration: streamURL,

@@ -395,6 +395,7 @@ func (m Model) handleSearchAndDownloadMusicMessage(msg types.SearchAndDownloadMu
 		}
 	}
 	m.PlayerProcess = msg.Player
+	m.applyPlayerVolume()
 	return m, tea.Batch(likedCmd, nextTrackStreamURLAndDurationCMD)
 }
 
@@ -984,7 +985,7 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (Model, tea.Cmd) {
 		return m.handleSearchFocusKey()
 	case "esc", "escape":
 		return m.handleEscapeKey()
-	case "a", "r", "ctrl+l", "l", " ", "b", "n", "ctrl+q", "q", keyCtrlC:
+	case "a", "r", "ctrl+l", "l", " ", "b", "n", "+", "=", "-", "m", "ctrl+q", "q", keyCtrlC:
 		return m.handleActionKey(key)
 	case keyTab:
 		return changeFocusMode(&m, false)
@@ -1087,6 +1088,12 @@ func (m Model) handleActionKey(key string) (Model, tea.Cmd) {
 			return m, nil
 		}
 		return m.handleMusicChange(true)
+	case "+", "=":
+		return m.adjustVolume(volumeStep)
+	case "-":
+		return m.adjustVolume(-volumeStep)
+	case "m":
+		return m.toggleMute()
 	case "ctrl+q":
 		if m.FocusedOn != QueueList {
 			return m, nil
@@ -1646,6 +1653,47 @@ func (m Model) peekNextTrack() *types.PlaylistTrackObject {
 	}
 
 	return nil
+}
+
+func (m Model) adjustVolume(delta int) (Model, tea.Cmd) {
+	if m.FocusedOn == SearchBar {
+		return m, nil
+	}
+	vol := m.currentVolume()
+	if delta > 0 && m.IsMuted {
+		m.IsMuted = false
+	}
+	nextVol := min(max(vol+delta, minVolume), maxVolume)
+	m.Volume = &nextVol
+	m.applyPlayerVolume()
+	return m, nil
+}
+
+func (m Model) toggleMute() (Model, tea.Cmd) {
+	if m.FocusedOn == SearchBar {
+		return m, nil
+	}
+	vol := m.currentVolume()
+	m.Volume = &vol
+	m.IsMuted = !m.IsMuted
+	m.applyPlayerVolume()
+	return m, nil
+}
+
+func (m *Model) applyPlayerVolume() {
+	vol := m.effectiveVolumeFloat()
+	if m.PlayerProcess != nil {
+		m.PlayerProcess.SetVolume(vol)
+	}
+	if m.DBusConn != nil && m.DBusConn.Props != nil {
+		if dbusErr := m.DBusConn.Props.Set(
+			"org.mpris.MediaPlayer2.Player",
+			"Volume",
+			dbus.MakeVariant(vol),
+		); dbusErr != nil {
+			slog.Error(dbusErr.Error())
+		}
+	}
 }
 
 func (m Model) handleMusicChange(isForward bool) (Model, tea.Cmd) {
@@ -2567,7 +2615,7 @@ func (m Model) PlaySelectedMusic(selectedMusic types.PlaylistTrackObject) (Model
 
 	playCtx, cancel := context.WithCancel(context.Background())
 	m.playbackCancel = cancel
-	cmd := youtube.SearchAndDownloadMusic(playCtx, &selectedMusic, m.CoreDepsPath)
+	cmd := youtube.SearchAndDownloadMusic(playCtx, &selectedMusic, m.CoreDepsPath, m.effectiveVolumeFloat())
 	m.CurrentLyrics = nil
 	m.LyricsView.SetContent("")
 

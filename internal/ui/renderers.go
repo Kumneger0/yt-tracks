@@ -372,15 +372,17 @@ func renderNowPlaying(model *Model, currentPosition, totalDuration time.Duration
 		fmt.Sprintf("%s %s", playIcon, trackName),
 	)
 	artistInfo := dimStyle.Render(fmt.Sprintf(" — %s", artistName))
+	volumeInfo := dimStyle.Render("  " + formatVolumeIndicator(model.currentVolume(), model.IsMuted))
 	if selectedTrack.IsLive {
 		filled := lipgloss.NewStyle().Foreground(progressFilled).Render(strings.Repeat("━", max(barWidth, 0)))
 		liveBadge := lipgloss.NewStyle().Foreground(lipgloss.Color("#F87171")).Bold(true).Render("  ● LIVE")
 		elapsedInfo := dimStyle.Render("  " + formatTime(currentPosition))
-		return fmt.Sprintf("%s%s%s%s\n%s\n",
+		return fmt.Sprintf("%s%s%s%s%s\n%s\n",
 			trackInfo,
 			artistInfo,
 			liveBadge,
 			elapsedInfo,
+			volumeInfo,
 			filled,
 		)
 	}
@@ -401,14 +403,31 @@ func renderNowPlaying(model *Model, currentPosition, totalDuration time.Duration
 	}
 	likeInfo := lipgloss.NewStyle().Foreground(lipgloss.Color("#F87171")).Render(likedIndicator)
 
-	return fmt.Sprintf("%s%s%s%s%s\n%s%s\n",
+	return fmt.Sprintf("%s%s%s%s%s%s\n%s%s\n",
 		trackInfo,
 		artistInfo,
 		timeInfo,
 		viewInfo,
 		likeInfo,
+		volumeInfo,
 		filled, empty,
 	)
+}
+
+func formatVolumeIndicator(volume int, muted bool) string {
+	if muted {
+		return "🔇 Muted"
+	}
+	switch {
+	case volume <= 0:
+		return "🔇 0%"
+	case volume <= 33:
+		return fmt.Sprintf("🔈 %d%%", volume)
+	case volume <= 66:
+		return fmt.Sprintf("🔉 %d%%", volume)
+	default:
+		return fmt.Sprintf("🔊 %d%%", volume)
+	}
 }
 
 func formatViewCount(count int64) string {
@@ -496,6 +515,8 @@ func renderPlayerControls(model *Model) string {
 			key.Render(playPauseIcon)+label.Render(playPauseLabel)+dimmerStyle.Render("(space)"),
 			key.Render("⏮")+label.Render(" prev")+dimmerStyle.Render("(b)"),
 			key.Render("⏭")+label.Render(" next")+dimmerStyle.Render("(n)"),
+			key.Render("🔊")+label.Render(" vol")+dimmerStyle.Render("(+/-)"),
+			key.Render("🔇")+label.Render(" mute")+dimmerStyle.Render("(m)"),
 			key.Render("♥")+label.Render(" like")+dimmerStyle.Render("(l)"),
 		)
 		if hasTrack {

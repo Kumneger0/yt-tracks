@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"slices"
@@ -100,7 +101,7 @@ func TestSearchAndDownloadMusic_ClearsStreamAndDuration(t *testing.T) {
 		YtDlp:  "nonexistent-ytdlp",
 	}
 
-	cmd := SearchAndDownloadMusic(context.Background(), track, coreDeps)
+	cmd := SearchAndDownloadMusic(context.Background(), track, coreDeps, 1.0)
 	if cmd == nil {
 		t.Fatal("expected non-nil tea.Cmd")
 	}
@@ -154,7 +155,7 @@ func TestSearchAndDownloadMusic_DirectURLBypassesYtDlp(t *testing.T) {
 		YtDlp:  "",
 	}
 
-	cmd := SearchAndDownloadMusic(context.Background(), track, coreDeps)
+	cmd := SearchAndDownloadMusic(context.Background(), track, coreDeps, 1.0)
 	if cmd == nil {
 		t.Fatal("expected non-nil tea.Cmd")
 	}
@@ -182,7 +183,7 @@ func TestSearchAndDownloadMusic_EmptyFFmpegReturnsClearError(t *testing.T) {
 		DirectURL: "https://play.streamafrica.net/lofiradio",
 	}
 
-	cmd := SearchAndDownloadMusic(context.Background(), track, &CoreDepsPath{})
+	cmd := SearchAndDownloadMusic(context.Background(), track, &CoreDepsPath{}, 1.0)
 	if cmd == nil {
 		t.Fatal("expected non-nil tea.Cmd")
 	}
@@ -349,6 +350,32 @@ func TestGetStreamURLAndDuration_ParsesAndDefaultsViewCount(t *testing.T) {
 			}
 			if result.ViewCount != testCase.wantViews {
 				t.Fatalf("ViewCount = %d, want %d", result.ViewCount, testCase.wantViews)
+			}
+		})
+	}
+}
+
+func TestClampVolume(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		input float64
+		want  float64
+	}{
+		{name: "negative", input: -0.25, want: 0},
+		{name: "nan", input: math.NaN(), want: 0},
+		{name: "zero", input: 0, want: 0},
+		{name: "mid", input: 0.45, want: 0.45},
+		{name: "one", input: 1.0, want: 1.0},
+		{name: "above one", input: 1.5, want: 1.0},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			if got := clampVolume(testCase.input); got != testCase.want {
+				t.Fatalf("clampVolume(%v) = %v, want %v", testCase.input, got, testCase.want)
 			}
 		})
 	}
