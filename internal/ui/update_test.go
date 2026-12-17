@@ -19,15 +19,17 @@ import (
 )
 
 const (
-	testVideoID1   = "vid1"
-	testSongID1    = "song1"
-	currentSong    = "Current Song"
-	currentVideoID = "current-video"
-	watchTrack1    = "Watch Track 1"
-	watchTrack2    = "Watch Track 2"
-	watchVideoID1  = "watch1"
-	watchVideoID2  = "watch2"
-	currentTrackID = "current"
+	testVideoID1       = "vid1"
+	testSongID1        = "song1"
+	currentSong        = "Current Song"
+	currentVideoID     = "current-video"
+	watchTrack1        = "Watch Track 1"
+	watchTrack2        = "Watch Track 2"
+	watchVideoID1      = "watch1"
+	watchVideoID2      = "watch2"
+	currentTrackID     = "current"
+	testSongTitle      = "Test Song"
+	fallbackTrackTitle = "Fallback Track"
 )
 
 func newTestModel() Model {
@@ -113,23 +115,167 @@ func TestUpdate_PlayedSecondsUpdateMsg_UpdatesSeconds(t *testing.T) {
 }
 
 func TestUpdate_LikeUnlikeTrackMsg(t *testing.T) {
+	t.Parallel()
+
 	model := newTestModel()
 	model.SelectedTrack = &SelectedTrack{
 		isLiked: false,
 		PlaylistTrackObject: types.PlaylistTrackObject{
-			Track: &musicpb.Song{VideoId: testVideoID1},
+			Track: &musicpb.Song{VideoId: testVideoID1, Title: testSongTitle},
 		},
 	}
 
-	result, _ := model.Update(types.LikeUnlikeTrackResponseMsg{TrackID: testVideoID1, Liked: true})
+	result, cmd := model.Update(types.LikeUnlikeTrackResponseMsg{
+		TrackID:    testVideoID1,
+		TrackTitle: testSongTitle,
+		Liked:      true,
+	})
 	updated := result.(Model)
 
 	if !updated.SelectedTrack.isLiked {
 		t.Error("track should be liked after LikeUnlikeTrackMsg{Like: true}")
 	}
+	if cmd == nil {
+		t.Fatal("expected alert cmd when liking a track")
+	}
+
+	alertResult, _ := updated.Update(cmd())
+	withAlert := alertResult.(Model)
+	if !strings.Contains(withAlert.View(), `Added "`+testSongTitle+`" to liked songs`) {
+		t.Errorf("expected View to contain liked toast, got %q", withAlert.View())
+	}
+
+	unlikeResult, unlikeCmd := withAlert.Update(types.LikeUnlikeTrackResponseMsg{
+		TrackID:    testVideoID1,
+		TrackTitle: testSongTitle,
+		Liked:      false,
+	})
+	unliked := unlikeResult.(Model)
+	if unliked.SelectedTrack.isLiked {
+		t.Error("track should be unliked after LikeUnlikeTrackMsg{Liked: false}")
+	}
+	if unlikeCmd == nil {
+		t.Fatal("expected alert cmd when unliking a track")
+	}
+
+	unlikedAlertResult, _ := unliked.Update(unlikeCmd())
+	withUnlikeAlert := unlikedAlertResult.(Model)
+	if !strings.Contains(withUnlikeAlert.View(), `Removed "`+testSongTitle+`" from liked songs`) {
+		t.Errorf("expected View to contain unliked toast, got %q", withUnlikeAlert.View())
+	}
+}
+
+func TestUpdate_LikeUnlikeTrackMsg_TitleFallbackAndError(t *testing.T) {
+	t.Parallel()
+
+	t.Run("fallback to SelectedTrack title on matching ID", func(t *testing.T) {
+		t.Parallel()
+		model := newTestModel()
+		model.SelectedTrack = &SelectedTrack{
+			isLiked: false,
+			PlaylistTrackObject: types.PlaylistTrackObject{
+				Track: &musicpb.Song{VideoId: testVideoID1, Title: fallbackTrackTitle},
+			},
+		}
+
+		matchingResult, matchingCmd := model.Update(types.LikeUnlikeTrackResponseMsg{
+			TrackID: testVideoID1,
+			Liked:   true,
+		})
+		matchingModel := matchingResult.(Model)
+		if matchingCmd == nil {
+			t.Fatal("expected alert cmd when TrackTitle is empty on matching track")
+		}
+		matchingAlertRes, _ := matchingModel.Update(matchingCmd())
+		if !strings.Contains(matchingAlertRes.(Model).View(), `Added "`+fallbackTrackTitle+`" to liked songs`) {
+			t.Errorf("expected fallback track title in toast, got %q", matchingAlertRes.(Model).View())
+		}
+	})
+
+	t.Run("generic message when TrackTitle empty and TrackID differs", func(t *testing.T) {
+		t.Parallel()
+		model := newTestModel()
+		model.SelectedTrack = &SelectedTrack{
+			isLiked: false,
+			PlaylistTrackObject: types.PlaylistTrackObject{
+				Track: &musicpb.Song{VideoId: testVideoID1, Title: fallbackTrackTitle},
+			},
+		}
+
+		otherResult, otherCmd := model.Update(types.LikeUnlikeTrackResponseMsg{
+			TrackID: "other",
+			Liked:   false,
+		})
+		otherModel := otherResult.(Model)
+		if otherModel.SelectedTrack.isLiked {
+			t.Error("track should remain unliked when TrackID doesn't match")
+		}
+		if otherCmd == nil {
+			t.Fatal("expected generic alert cmd when TrackTitle is empty and TrackID differs")
+		}
+		otherAlertRes, _ := otherModel.Update(otherCmd())
+		if !strings.Contains(otherAlertRes.(Model).View(), "Removed song from liked songs") {
+			t.Errorf("expected generic unlike toast, got %q", otherAlertRes.(Model).View())
+		}
+	})
+
+	t.Run("error keeps isLiked unchanged and shows error toast", func(t *testing.T) {
+		t.Parallel()
+		model := newTestModel()
+		model.SelectedTrack = &SelectedTrack{
+			isLiked: false,
+			PlaylistTrackObject: types.PlaylistTrackObject{
+				Track: &musicpb.Song{VideoId: testVideoID1, Title: fallbackTrackTitle},
+			},
+		}
+
+		errResult, errCmd := model.Update(types.LikeUnlikeTrackResponseMsg{
+			TrackID: testVideoID1,
+			Liked:   true,
+			Err:     errors.New("rate failed"),
+		})
+		errModel := errResult.(Model)
+		if errModel.SelectedTrack.isLiked {
+			t.Error("isLiked should remain unchanged on error")
+		}
+		if errCmd == nil {
+			t.Fatal("expected error alert cmd when Err != nil")
+		}
+		errAlertRes, _ := errModel.Update(errCmd())
+		if !strings.Contains(errAlertRes.(Model).View(), "rate failed") {
+			t.Errorf("expected error toast in View, got %q", errAlertRes.(Model).View())
+		}
+	})
+}
+
+func TestUpdate_LikeKey_IgnoredInSearchBar(t *testing.T) {
+	t.Parallel()
+
+	model := newTestModel()
+	model.FocusedOn = SearchBar
+	model.Search.Focus()
+	model.SelectedTrack = &SelectedTrack{
+		isLiked: false,
+		PlaylistTrackObject: types.PlaylistTrackObject{
+			Track: &musicpb.Song{VideoId: testVideoID1, Title: "Playing Track"},
+		},
+	}
+
+	res, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}})
+	updated := res.(Model)
+	if updated.Search.Value() != "l" {
+		t.Errorf("Search input value = %q, want %q", updated.Search.Value(), "l")
+	}
+
+	_, likeCmd := model.handleLikeTrack()
+	if likeCmd != nil {
+		t.Fatal("expected handleLikeTrack to return nil cmd when SearchBar is focused")
+	}
 }
 
 func TestUpdate_LikeUnlikeTrackMsg_DifferentID(t *testing.T) {
+	t.Parallel()
+
 	model := newTestModel()
 	model.SelectedTrack = &SelectedTrack{
 		isLiked: false,
