@@ -235,13 +235,13 @@ func (m *ForegroundModel) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.updateFocus()
 			return m, nil
 
-		case "left", "h":
+		case keyLeft, "h":
 			if m.FocusIndex == FieldPrivacy {
 				m.PrivacyIndex = (m.PrivacyIndex - 1 + len(m.PrivacyOptions)) % len(m.PrivacyOptions)
 				return m, nil
 			}
 
-		case "right", "l", "space", " ":
+		case keyRight, "l", "space", " ":
 			if m.FocusIndex == FieldPrivacy {
 				m.PrivacyIndex = (m.PrivacyIndex + 1) % len(m.PrivacyOptions)
 				return m, nil
@@ -287,7 +287,7 @@ func (m *ForegroundModel) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		switch msg.String() {
-		case "left", "h", "right", "l", "tab", "shift+tab":
+		case keyLeft, "h", keyRight, "l", "tab", "shift+tab":
 			m.ConfirmDuplicateIndex = (m.ConfirmDuplicateIndex + 1) % 2
 			return m, nil
 		case "enter":

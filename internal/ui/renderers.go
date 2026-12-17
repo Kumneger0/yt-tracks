@@ -515,6 +515,7 @@ func renderPlayerControls(model *Model) string {
 			key.Render(playPauseIcon)+label.Render(playPauseLabel)+dimmerStyle.Render("(space)"),
 			key.Render("⏮")+label.Render(" prev")+dimmerStyle.Render("(b)"),
 			key.Render("⏭")+label.Render(" next")+dimmerStyle.Render("(n)"),
+			key.Render("⇄")+label.Render(" seek")+dimmerStyle.Render("(←/→)"),
 			key.Render("🔊")+label.Render(" vol")+dimmerStyle.Render("(+/-)"),
 			key.Render("🔇")+label.Render(" mute")+dimmerStyle.Render("(m)"),
 			key.Render("♥")+label.Render(" like")+dimmerStyle.Render("(l)"),

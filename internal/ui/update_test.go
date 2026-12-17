@@ -2179,3 +2179,205 @@ func TestUpdate_VolumeAndMuteControls(t *testing.T) {
 		}
 	})
 }
+
+func TestUpdate_SeekControlsAndClamping(t *testing.T) {
+	t.Parallel()
+
+	t.Run("arrow keys seek 10s/30s, clamp bounds, close player, and bump generation", func(t *testing.T) {
+		t.Parallel()
+		model := newTestModel()
+		model.FocusedOn = Player
+		model.PlayedSeconds = 20
+		model.playbackGen = 3
+		closedCount := 0
+		model.PlayerProcess = &types.Player{
+			Close: func() error {
+				closedCount++
+				return nil
+			},
+		}
+		model.SelectedTrack = &SelectedTrack{
+			PlaylistTrackObject: types.PlaylistTrackObject{
+				Track: &musicpb.Song{
+					VideoId:         testVideoID1,
+					Title:           testSongTitle,
+					DurationSeconds: 100,
+				},
+				StreamAndDuration: &types.StreamAndDuration{
+					URL:       "https://example.com/audio.webm",
+					FetchedAt: time.Now(),
+				},
+			},
+		}
+
+		res, cmd := model.Update(tea.KeyMsg{Type: tea.KeyRight})
+		updated := res.(Model)
+		if cmd == nil {
+			t.Fatal("expected non-nil playback cmd on seek forward")
+		}
+		if updated.PlayedSeconds != 30 {
+			t.Fatalf("PlayedSeconds after right = %v, want 30", updated.PlayedSeconds)
+		}
+		if updated.playbackGen != 4 {
+			t.Fatalf("playbackGen after right = %d, want 4", updated.playbackGen)
+		}
+		if closedCount != 1 {
+			t.Fatalf("closedCount = %d, want 1", closedCount)
+		}
+		if updated.PlayerProcess != nil {
+			t.Fatal("expected PlayerProcess cleared while seek restarts playback")
+		}
+		updated.cancelPlaybackForTest()
+
+		res, _ = updated.Update(tea.KeyMsg{Type: tea.KeyShiftRight})
+		updated = res.(Model)
+		if updated.PlayedSeconds != 60 {
+			t.Fatalf("PlayedSeconds after shift+right = %v, want 60", updated.PlayedSeconds)
+		}
+		updated.cancelPlaybackForTest()
+
+		updated.PlayedSeconds = 90
+		res, _ = updated.Update(tea.KeyMsg{Type: tea.KeyShiftRight})
+		updated = res.(Model)
+		if updated.PlayedSeconds != 98 {
+			t.Fatalf("PlayedSeconds clamped near end = %v, want 98", updated.PlayedSeconds)
+		}
+		updated.cancelPlaybackForTest()
+
+		res, _ = updated.Update(tea.KeyMsg{Type: tea.KeyLeft})
+		updated = res.(Model)
+		if updated.PlayedSeconds != 88 {
+			t.Fatalf("PlayedSeconds after left = %v, want 88", updated.PlayedSeconds)
+		}
+		updated.cancelPlaybackForTest()
+
+		updated.PlayedSeconds = 15
+		res, _ = updated.Update(tea.KeyMsg{Type: tea.KeyShiftLeft})
+		updated = res.(Model)
+		if updated.PlayedSeconds != 0 {
+			t.Fatalf("PlayedSeconds clamped at start = %v, want 0", updated.PlayedSeconds)
+		}
+		updated.cancelPlaybackForTest()
+	})
+
+	t.Run("ignored in SearchBar and on live streams", func(t *testing.T) {
+		t.Parallel()
+		searchModel := newTestModel()
+		searchModel.FocusedOn = SearchBar
+		searchModel.Search.Focus()
+		searchModel.PlayedSeconds = 25
+		searchModel.SelectedTrack = &SelectedTrack{
+			PlaylistTrackObject: types.PlaylistTrackObject{
+				Track: &musicpb.Song{VideoId: testVideoID1, DurationSeconds: 100},
+			},
+		}
+
+		res, cmd := searchModel.Update(tea.KeyMsg{Type: tea.KeyRight})
+		if cmd != nil || res.(Model).PlayedSeconds != 25 {
+			t.Fatalf("expected seek ignored in SearchBar, got cmd=%v played=%v", cmd, res.(Model).PlayedSeconds)
+		}
+
+		liveModel := newTestModel()
+		liveModel.FocusedOn = Player
+		liveModel.PlayedSeconds = 40
+		liveModel.SelectedTrack = &SelectedTrack{
+			PlaylistTrackObject: types.PlaylistTrackObject{
+				Track:     &musicpb.Song{VideoId: testBoxLofiVidID, Title: testBoxLofiTitle},
+				IsLive:    true,
+				DirectURL: "https://example.com/lofi-live",
+			},
+		}
+
+		liveRes, liveCmd := liveModel.Update(tea.KeyMsg{Type: tea.KeyRight})
+		if liveCmd != nil || liveRes.(Model).PlayedSeconds != 40 {
+			t.Fatalf("expected seek ignored on live stream, got cmd=%v played=%v", liveCmd, liveRes.(Model).PlayedSeconds)
+		}
+	})
+}
+
+func (m *Model) cancelPlaybackForTest() {
+	if m.playbackCancel != nil {
+		m.playbackCancel()
+		m.playbackCancel = nil
+	}
+}
+
+func TestUpdate_SeekGenerationGuardsAndStreamCache(t *testing.T) {
+	t.Parallel()
+
+	model := newTestModel()
+	model.playbackGen = 5
+	model.PlayedSeconds = 50
+	model.SelectedTrack = &SelectedTrack{
+		PlaylistTrackObject: types.PlaylistTrackObject{
+			Track: &musicpb.Song{
+				VideoId:         testVideoID1,
+				Title:           testSongTitle,
+				DurationSeconds: 200,
+			},
+		},
+	}
+
+	staleTickRes, _ := model.Update(types.PlayedSecondsUpdateMsg{CurrentSeconds: 12, Generation: 4})
+	if staleTickRes.(Model).PlayedSeconds != 50 {
+		t.Fatalf("stale PlayedSecondsUpdateMsg should be ignored, got %v", staleTickRes.(Model).PlayedSeconds)
+	}
+
+	freshTickRes, _ := model.Update(types.PlayedSecondsUpdateMsg{CurrentSeconds: 51, Generation: 5})
+	if freshTickRes.(Model).PlayedSeconds != 51 {
+		t.Fatalf("matching PlayedSecondsUpdateMsg should update PlayedSeconds, got %v", freshTickRes.(Model).PlayedSeconds)
+	}
+
+	staleClosed := false
+	stalePlayer := &types.Player{
+		Close: func() error {
+			staleClosed = true
+			return nil
+		},
+	}
+	staleDlRes, _ := model.Update(types.SearchAndDownloadMusicMsg{
+		Player:     stalePlayer,
+		VideoID:    testVideoID1,
+		Generation: 4,
+	})
+	if !staleClosed {
+		t.Fatal("expected stale SearchAndDownloadMusicMsg player to be closed")
+	}
+	if staleDlRes.(Model).PlayerProcess != nil {
+		t.Fatal("expected stale SearchAndDownloadMusicMsg not to set PlayerProcess")
+	}
+
+	cachedStream := &types.StreamAndDuration{
+		URL:       "https://example.com/cached.webm",
+		Duration:  "200",
+		FetchedAt: time.Now(),
+	}
+	vol65 := 65
+	model.Volume = &vol65
+	var appliedSeekVolume float64 = -1
+	seekPlayer := &types.Player{
+		SetVolumeFunc: func(volume float64) {
+			appliedSeekVolume = volume
+		},
+	}
+	seekDlRes, seekCmd := model.Update(types.SearchAndDownloadMusicMsg{
+		Player:            seekPlayer,
+		VideoID:           testVideoID1,
+		StreamAndDuration: cachedStream,
+		Generation:        5,
+		IsSeek:            true,
+	})
+	updated := seekDlRes.(Model)
+	if updated.PlayerProcess != seekPlayer {
+		t.Fatal("expected PlayerProcess to be set for matching seek generation")
+	}
+	if appliedSeekVolume != 0.65 {
+		t.Fatalf("appliedSeekVolume = %v, want 0.65", appliedSeekVolume)
+	}
+	if updated.SelectedTrack.StreamAndDuration != cachedStream {
+		t.Fatal("expected StreamAndDuration to be cached on SelectedTrack for subsequent seeks")
+	}
+	if seekCmd != nil {
+		t.Fatalf("expected nil cmd on seek completion (skipping liked/prefetch), got %v", seekCmd)
+	}
+}

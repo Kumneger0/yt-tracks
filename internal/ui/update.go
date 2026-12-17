@@ -27,14 +27,18 @@ import (
 )
 
 const (
-	keyTab              = "tab"
-	keyShiftTab         = "shift+tab"
-	keyEnter            = "enter"
-	keyDown             = "down"
-	keyCtrlC            = "ctrl+c"
-	noLyricsLiveMsg     = "Lyrics are not available for live lofi streams."
-	lrclibTimeout       = 15 * time.Second
-	timeoutErrorMessage = "Request timed out. Please check your connection and try again."
+	keyTab               = "tab"
+	keyShiftTab          = "shift+tab"
+	keyEnter             = "enter"
+	keyDown              = "down"
+	keyLeft              = "left"
+	keyRight             = "right"
+	keyCtrlC             = "ctrl+c"
+	noLyricsLiveMsg      = "Lyrics are not available for live lofi streams."
+	lrclibTimeout        = 15 * time.Second
+	timeoutErrorMessage  = "Request timed out. Please check your connection and try again."
+	seekStepSeconds      = 10.0
+	seekLargeStepSeconds = 30.0
 )
 
 func formatUserError(err error) string {
@@ -316,6 +320,12 @@ func (m Model) handleUpdatePlaylistMessage(msg types.UpdatePlaylistMsg) (tea.Mod
 }
 
 func (m Model) handleSearchAndDownloadMusicMessage(msg types.SearchAndDownloadMusicMsg) (tea.Model, tea.Cmd) {
+	if msg.Generation != 0 && msg.Generation != m.playbackGen {
+		if msg.Player != nil {
+			_ = msg.Player.Close()
+		}
+		return m, nil
+	}
 	if msg.Err != nil {
 		slog.Error(msg.Err.Error())
 		alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
@@ -333,6 +343,7 @@ func (m Model) handleSearchAndDownloadMusicMessage(msg types.SearchAndDownloadMu
 		return m, nil
 	}
 	if msg.StreamAndDuration != nil {
+		m.SelectedTrack.StreamAndDuration = msg.StreamAndDuration
 		if m.SelectedTrack.Track.DurationSeconds == 0 && msg.StreamAndDuration.Duration != "" {
 			if duration, err := strconv.ParseInt(msg.StreamAndDuration.Duration, 10, 64); err == nil {
 				m.SelectedTrack.Track.DurationSeconds = int32(duration)
@@ -343,6 +354,11 @@ func (m Model) handleSearchAndDownloadMusicMessage(msg types.SearchAndDownloadMu
 		if msg.StreamAndDuration.ViewCount > 0 {
 			m.SelectedTrack.viewCount = msg.StreamAndDuration.ViewCount
 		}
+	}
+	if msg.IsSeek {
+		m.PlayerProcess = msg.Player
+		m.applyPlayerVolume()
+		return m, nil
 	}
 	var likedCmd tea.Cmd
 	if m.SelectedTrack.IsYouTubeTrack() {
@@ -863,6 +879,9 @@ func (m Model) handlePlaybackMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m = model
 		return m, cmd
 	case types.PlayedSecondsUpdateMsg:
+		if msg.Generation != 0 && msg.Generation != m.playbackGen {
+			return m, nil
+		}
 		if m.SelectedTrack == nil || m.SelectedTrack.Track == nil {
 			return m, nil
 		}
@@ -985,7 +1004,7 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (Model, tea.Cmd) {
 		return m.handleSearchFocusKey()
 	case "esc", "escape":
 		return m.handleEscapeKey()
-	case "a", "r", "ctrl+l", "l", " ", "b", "n", "+", "=", "-", "m", "ctrl+q", "q", keyCtrlC:
+	case "a", "r", "ctrl+l", "l", " ", "b", "n", "+", "=", "-", "m", keyLeft, keyRight, "shift+left", "shift+right", "ctrl+q", "q", keyCtrlC:
 		return m.handleActionKey(key)
 	case keyTab:
 		return changeFocusMode(&m, false)
@@ -1094,6 +1113,14 @@ func (m Model) handleActionKey(key string) (Model, tea.Cmd) {
 		return m.adjustVolume(-volumeStep)
 	case "m":
 		return m.toggleMute()
+	case keyLeft:
+		return m.seekTrack(-seekStepSeconds)
+	case keyRight:
+		return m.seekTrack(seekStepSeconds)
+	case "shift+left":
+		return m.seekTrack(-seekLargeStepSeconds)
+	case "shift+right":
+		return m.seekTrack(seekLargeStepSeconds)
 	case "ctrl+q":
 		if m.FocusedOn != QueueList {
 			return m, nil
@@ -1694,6 +1721,67 @@ func (m *Model) applyPlayerVolume() {
 			slog.Error(dbusErr.Error())
 		}
 	}
+}
+
+func clampSeekTarget(currentSeconds, deltaSeconds float64, durationSeconds int32) float64 {
+	target := max(currentSeconds+deltaSeconds, 0)
+	if durationSeconds > 0 {
+		maxSeek := max(float64(durationSeconds)-2, 0)
+		target = min(target, maxSeek)
+	}
+	return target
+}
+
+func (m Model) seekTrack(deltaSeconds float64) (Model, tea.Cmd) {
+	if m.FocusedOn == SearchBar || m.SelectedTrack == nil || !m.SelectedTrack.IsYouTubeTrack() {
+		return m, nil
+	}
+
+	target := clampSeekTarget(m.PlayedSeconds, deltaSeconds, m.SelectedTrack.Track.DurationSeconds)
+	m.PlayedSeconds = target
+	if m.CurrentLyrics != nil {
+		m.updateLyricsView()
+	}
+
+	if m.playbackCancel != nil {
+		m.playbackCancel()
+		m.playbackCancel = nil
+	}
+	if m.PlayerProcess != nil {
+		if err := m.PlayerProcess.Close(); err != nil {
+			slog.Error(err.Error())
+		}
+		m.PlayerProcess = nil
+	}
+
+	m.playbackGen++
+	playCtx, cancel := context.WithCancel(context.Background())
+	m.playbackCancel = cancel
+
+	trackCopy := m.SelectedTrack.PlaylistTrackObject
+	cmd := youtube.SearchAndDownloadMusicWithOptions(
+		playCtx,
+		&trackCopy,
+		m.CoreDepsPath,
+		youtube.PlaybackOptions{
+			InitialVolume:      m.effectiveVolumeFloat(),
+			StartOffsetSeconds: target,
+			Generation:         m.playbackGen,
+			IsSeek:             true,
+		},
+	)
+
+	if m.DBusConn != nil && m.DBusConn.Props != nil {
+		if dbusErr := m.DBusConn.Props.Set(
+			"org.mpris.MediaPlayer2.Player",
+			"Position",
+			dbus.MakeVariant(int64(target*1_000_000)),
+		); dbusErr != nil {
+			slog.Error(dbusErr.Error())
+		}
+	}
+
+	return m, cmd
 }
 
 func (m Model) handleMusicChange(isForward bool) (Model, tea.Cmd) {
@@ -2613,9 +2701,18 @@ func (m Model) PlaySelectedMusic(selectedMusic types.PlaylistTrackObject) (Model
 		m.PlayerProcess = nil
 	}
 
+	m.playbackGen++
 	playCtx, cancel := context.WithCancel(context.Background())
 	m.playbackCancel = cancel
-	cmd := youtube.SearchAndDownloadMusic(playCtx, &selectedMusic, m.CoreDepsPath, m.effectiveVolumeFloat())
+	cmd := youtube.SearchAndDownloadMusicWithOptions(
+		playCtx,
+		&selectedMusic,
+		m.CoreDepsPath,
+		youtube.PlaybackOptions{
+			InitialVolume: m.effectiveVolumeFloat(),
+			Generation:    m.playbackGen,
+		},
+	)
 	m.CurrentLyrics = nil
 	m.LyricsView.SetContent("")
 

@@ -33,6 +33,7 @@ var PlayedSecondsUpdateChan = make(chan PlayedSecondsUpdateMsg)
 
 type PlayedSecondsUpdateMsg struct {
 	CurrentSeconds float64
+	Generation     uint64
 }
 
 type MessageType string
@@ -89,6 +90,8 @@ type SearchAndDownloadMusicMsg struct {
 	VideoID           string
 	Err               error
 	StreamAndDuration *StreamAndDuration
+	Generation        uint64
+	IsSeek            bool
 }
 
 type StreamAndDuration struct {
@@ -135,8 +138,10 @@ func (player *Player) SetVolume(volume float64) {
 }
 
 type ByteCounterReader struct {
-	R     io.Reader
-	total atomic.Int64
+	R             io.Reader
+	OffsetSeconds float64
+	Generation    uint64
+	total         atomic.Int64
 }
 
 func (b *ByteCounterReader) Read(p []byte) (int, error) {
@@ -144,9 +149,11 @@ func (b *ByteCounterReader) Read(p []byte) (int, error) {
 	if bytesRead > 0 {
 		b.total.Add(int64(bytesRead))
 		currentSeconds := b.CurrentSeconds()
+		generation := b.Generation
 		go func() {
 			PlayedSecondsUpdateChan <- PlayedSecondsUpdateMsg{
 				CurrentSeconds: currentSeconds,
+				Generation:     generation,
 			}
 		}()
 	}
@@ -157,7 +164,7 @@ func (b *ByteCounterReader) Read(p []byte) (int, error) {
 }
 
 func (b *ByteCounterReader) CurrentSeconds() float64 {
-	return float64(b.total.Load()) / 176400.0
+	return b.OffsetSeconds + float64(b.total.Load())/176400.0
 }
 
 type HomePageResponseMsg struct {
