@@ -79,7 +79,8 @@ const (
 
 type SelectedTrack struct {
 	types.PlaylistTrackObject
-	isLiked bool
+	isLiked   bool
+	viewCount int64
 }
 
 type MusicQueueList struct {

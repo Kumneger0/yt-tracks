@@ -94,6 +94,7 @@ type SearchAndDownloadMusicMsg struct {
 type StreamAndDuration struct {
 	URL         string
 	Duration    string
+	ViewCount   int64
 	HTTPHeaders map[string]string
 	FetchedAt   time.Time
 }

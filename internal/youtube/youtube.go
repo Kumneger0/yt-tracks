@@ -358,6 +358,7 @@ func GetStreamURLAndDuration(ctx context.Context, videoID string, ytdlpPath stri
 	var data struct {
 		URL         string            `json:"url"`
 		Duration    float64           `json:"duration"`
+		ViewCount   int64             `json:"view_count"`
 		HTTPHeaders map[string]string `json:"http_headers"`
 	}
 	if err := json.Unmarshal(outBytes, &data); err != nil {
@@ -394,6 +395,7 @@ func GetStreamURLAndDuration(ctx context.Context, videoID string, ytdlpPath stri
 	return &types.StreamAndDuration{
 		URL:         data.URL,
 		Duration:    strconv.FormatInt(durationInSeconds, 10),
+		ViewCount:   max(data.ViewCount, 0),
 		HTTPHeaders: data.HTTPHeaders,
 		FetchedAt:   time.Now(),
 	}, nil
