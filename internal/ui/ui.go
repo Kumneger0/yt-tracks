@@ -104,6 +104,7 @@ type Model struct {
 	MainViewMode
 	PlayerProcess        *types.Player
 	playbackCancel       context.CancelFunc
+	playbackGen          uint64
 	navigationCancel     context.CancelFunc
 	prefetchCancel       context.CancelFunc
 	lyricsCancel         context.CancelFunc

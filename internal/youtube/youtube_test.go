@@ -380,3 +380,98 @@ func TestClampVolume(t *testing.T) {
 		})
 	}
 }
+
+func TestSearchAndDownloadMusicWithOptions_SeekPassesSSBeforeInput(t *testing.T) {
+	cachedURL := "https://example.com/cached-audio.webm"
+	track := &types.PlaylistTrackObject{
+		Track: &musicpb.Song{VideoId: "vid-seek", Title: "Seek Track"},
+		StreamAndDuration: &types.StreamAndDuration{
+			URL:       cachedURL,
+			Duration:  "300",
+			FetchedAt: time.Now(),
+		},
+	}
+
+	origCreate := createFFmpegStderr
+	origExec := execFFmpegCommand
+	t.Cleanup(func() {
+		createFFmpegStderr = origCreate
+		execFFmpegCommand = origExec
+	})
+
+	createFFmpegStderr = func(string) (io.WriteCloser, error) {
+		return discardWriteCloser{}, nil
+	}
+
+	var seenArgs []string
+	execFFmpegCommand = func(_ context.Context, _ string, args ...string) (*exec.Cmd, error) {
+		seenArgs = append([]string(nil), args...)
+		return nil, errors.New("stop before starting process")
+	}
+
+	cmd := SearchAndDownloadMusicWithOptions(
+		context.Background(),
+		track,
+		&CoreDepsPath{FFmpeg: testMissingFFmpeg, YtDlp: ""},
+		PlaybackOptions{
+			StartOffsetSeconds: 42.5,
+			Generation:         7,
+			IsSeek:             true,
+		},
+	)
+	if cmd == nil {
+		t.Fatal("expected non-nil cmd")
+	}
+
+	msg, ok := cmd().(types.SearchAndDownloadMusicMsg)
+	if !ok {
+		t.Fatalf("expected SearchAndDownloadMusicMsg, got %T", msg)
+	}
+	if msg.Generation != 7 || !msg.IsSeek {
+		t.Fatalf("unexpected msg metadata: Generation=%d IsSeek=%v", msg.Generation, msg.IsSeek)
+	}
+
+	ssIdx := slices.Index(seenArgs, "-ss")
+	inputIdx := slices.Index(seenArgs, "-i")
+	if ssIdx == -1 || ssIdx+1 >= len(seenArgs) || seenArgs[ssIdx+1] != "42.500" {
+		t.Fatalf("expected -ss 42.500 in ffmpeg args %v", seenArgs)
+	}
+	if inputIdx == -1 || ssIdx > inputIdx {
+		t.Fatalf("expected -ss before -i in ffmpeg args %v", seenArgs)
+	}
+	if seenArgs[inputIdx+1] != cachedURL {
+		t.Fatalf("expected cached URL %q after -i, got %q", cachedURL, seenArgs[inputIdx+1])
+	}
+}
+
+func TestByteCounterReader_OffsetAndGeneration(t *testing.T) {
+	payload := strings.Repeat("a", 17640) // 0.1s at 44100Hz * 2ch * 2bytes
+	counter := &types.ByteCounterReader{
+		R:             strings.NewReader(payload),
+		OffsetSeconds: 30.0,
+		Generation:    9,
+	}
+
+	buf := make([]byte, len(payload))
+	nBytes, err := counter.Read(buf)
+	if err != nil || nBytes != len(payload) {
+		t.Fatalf("Read() = (%d, %v), want (%d, nil)", nBytes, err, len(payload))
+	}
+
+	gotSeconds := counter.CurrentSeconds()
+	if gotSeconds < 30.09 || gotSeconds > 30.11 {
+		t.Fatalf("CurrentSeconds() = %v, want ~30.1", gotSeconds)
+	}
+
+	select {
+	case updateMsg := <-types.PlayedSecondsUpdateChan:
+		if updateMsg.Generation != 9 {
+			t.Fatalf("PlayedSecondsUpdateMsg.Generation = %d, want 9", updateMsg.Generation)
+		}
+		if updateMsg.CurrentSeconds < 30.09 || updateMsg.CurrentSeconds > 30.11 {
+			t.Fatalf("PlayedSecondsUpdateMsg.CurrentSeconds = %v, want ~30.1", updateMsg.CurrentSeconds)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for PlayedSecondsUpdateMsg")
+	}
+}
