@@ -86,12 +86,13 @@ type LikeUnlikeTrackResponseMsg struct {
 }
 
 type SearchAndDownloadMusicMsg struct {
-	Player            *Player
-	VideoID           string
-	Err               error
-	StreamAndDuration *StreamAndDuration
-	Generation        uint64
-	IsSeek            bool
+	Player             *Player
+	VideoID            string
+	Err                error
+	StreamAndDuration  *StreamAndDuration
+	Generation         uint64
+	IsSeek             bool
+	StartOffsetSeconds float64
 }
 
 type StreamAndDuration struct {
@@ -121,7 +122,53 @@ type Player struct {
 	OtoPlayer         *oto.Player
 	Close             func() error
 	SetVolumeFunc     func(float64)
+	PlayFunc          func()
+	PauseFunc         func()
+	IsPlayingFunc     func() bool
 	ByteCounterReader *ByteCounterReader
+}
+
+func (player *Player) HasControls() bool {
+	return player != nil && (player.OtoPlayer != nil || player.PlayFunc != nil || player.PauseFunc != nil || player.IsPlayingFunc != nil)
+}
+
+func (player *Player) Play() {
+	if player == nil {
+		return
+	}
+	if player.PlayFunc != nil {
+		player.PlayFunc()
+		return
+	}
+	if player.OtoPlayer != nil {
+		player.OtoPlayer.Play()
+	}
+}
+
+func (player *Player) Pause() {
+	if player == nil {
+		return
+	}
+	if player.PauseFunc != nil {
+		player.PauseFunc()
+		return
+	}
+	if player.OtoPlayer != nil {
+		player.OtoPlayer.Pause()
+	}
+}
+
+func (player *Player) IsPlaying() bool {
+	if player == nil {
+		return false
+	}
+	if player.IsPlayingFunc != nil {
+		return player.IsPlayingFunc()
+	}
+	if player.OtoPlayer != nil {
+		return player.OtoPlayer.IsPlaying()
+	}
+	return false
 }
 
 func (player *Player) SetVolume(volume float64) {

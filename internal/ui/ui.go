@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/charmbracelet/bubbles/list"
@@ -85,8 +86,9 @@ const (
 
 type SelectedTrack struct {
 	types.PlaylistTrackObject
-	isLiked   bool
-	viewCount int64
+	isLiked          bool
+	viewCount        int64
+	initialSetupDone bool
 }
 
 type MusicQueueList struct {
@@ -102,58 +104,95 @@ type Model struct {
 	LyricsView            viewport.Model
 	FocusedOn             FocusedOn
 	MainViewMode
-	PlayerProcess        *types.Player
-	playbackCancel       context.CancelFunc
-	playbackGen          uint64
-	navigationCancel     context.CancelFunc
-	prefetchCancel       context.CancelFunc
-	lyricsCancel         context.CancelFunc
-	SelectedTrack        *SelectedTrack
-	PlayedSeconds        float64
-	Height               int
-	Width                int
-	LibraryWidth         int
-	MainViewWidth        int
-	PlayerSectionHeight  int
-	Search               textinput.Model
-	Queue                *queue.RingQueue
-	QueueList            list.Model
-	PlaybackContext      []*types.PlaylistTrackObject
-	PlaybackContextName  string
-	PlaybackContextKind  PlaybackContextKind
-	PendingContextName   string
-	PlaylistContextIndex int
-	PlayHistory          []*types.PlaylistTrackObject
-	PlayHistoryIndex     int
-	YtMusicClient        genconnect.MusicServiceClient
-	DBusConn             *Instance
-	SearchQuery          string
-	IsSearchLoading      bool
-	SearchResult         list.Model
-	PaginationInfo       *types.PaginationInfo
-	IsOnPagination       bool
-	CoreDepsPath         *youtube.CoreDepsPath
-	HomePageData         *musicpb.GetHomePageResponse
-	HomePageList         list.Model
-	HomePageViewMode     HomePageViewMode
-	RelatedList          list.Model
-	RightColumnMode      RightColumnMode
-	CurrentLyrics        *musicpb.GetLyricsResponse
-	NormalViewKind       NormalViewKind
-	StartInLofiMode      bool
-	InitialLofiStation   string
-	CustomLofiStreams    []lofi.Stream
-	LofiDirectoryStreams []types.LofiStreamItem
-	LofiDirectoryLoaded  bool
-	LofiDirectoryLoading bool
-	PendingLofiStation   string
-	Volume               *int
-	IsMuted              bool
+	PlayerProcess          *types.Player
+	playbackCancel         context.CancelFunc
+	playbackGen            uint64
+	playbackPending        bool
+	isPaused               bool
+	pendingPausedState     *atomic.Bool
+	hasPendingSeek         bool
+	pendingSeekTarget      float64
+	confirmedPlayedSeconds float64
+	navigationCancel       context.CancelFunc
+	prefetchCancel         context.CancelFunc
+	lyricsCancel           context.CancelFunc
+	SelectedTrack          *SelectedTrack
+	PlayedSeconds          float64
+	Height                 int
+	Width                  int
+	LibraryWidth           int
+	MainViewWidth          int
+	PlayerSectionHeight    int
+	Search                 textinput.Model
+	Queue                  *queue.RingQueue
+	QueueList              list.Model
+	PlaybackContext        []*types.PlaylistTrackObject
+	PlaybackContextName    string
+	PlaybackContextKind    PlaybackContextKind
+	PendingContextName     string
+	PlaylistContextIndex   int
+	PlayHistory            []*types.PlaylistTrackObject
+	PlayHistoryIndex       int
+	YtMusicClient          genconnect.MusicServiceClient
+	DBusConn               *Instance
+	SearchQuery            string
+	IsSearchLoading        bool
+	SearchResult           list.Model
+	PaginationInfo         *types.PaginationInfo
+	IsOnPagination         bool
+	CoreDepsPath           *youtube.CoreDepsPath
+	HomePageData           *musicpb.GetHomePageResponse
+	HomePageList           list.Model
+	HomePageViewMode       HomePageViewMode
+	RelatedList            list.Model
+	RightColumnMode        RightColumnMode
+	CurrentLyrics          *musicpb.GetLyricsResponse
+	NormalViewKind         NormalViewKind
+	StartInLofiMode        bool
+	InitialLofiStation     string
+	CustomLofiStreams      []lofi.Stream
+	LofiDirectoryStreams   []types.LofiStreamItem
+	LofiDirectoryLoaded    bool
+	LofiDirectoryLoading   bool
+	PendingLofiStation     string
+	Volume                 *int
+	IsMuted                bool
 }
 
 type Instance struct {
-	Props *prop.Properties
-	Conn  *dbus.Conn
+	Props          *prop.Properties
+	Conn           *dbus.Conn
+	setPropFunc    func(iface, property string, value any) error
+	emitSignalFunc func(path dbus.ObjectPath, name string, values ...any) error
+}
+
+func (ins *Instance) setProperty(property string, value any) error {
+	if ins == nil {
+		return nil
+	}
+	if ins.setPropFunc != nil {
+		return ins.setPropFunc(mprisPlayerInterface, property, value)
+	}
+	if ins.Props == nil {
+		return nil
+	}
+	if dbusErr := ins.Props.Set(mprisPlayerInterface, property, dbus.MakeVariant(value)); dbusErr != nil {
+		return fmt.Errorf("mpris set %s: %w", property, dbusErr)
+	}
+	return nil
+}
+
+func (ins *Instance) emitSignal(path dbus.ObjectPath, name string, values ...any) error {
+	if ins == nil {
+		return nil
+	}
+	if ins.emitSignalFunc != nil {
+		return ins.emitSignalFunc(path, name, values...)
+	}
+	if ins.Conn == nil {
+		return nil
+	}
+	return ins.Conn.Emit(path, name, values...)
 }
 
 func (m Model) Init() tea.Cmd {
@@ -399,7 +438,13 @@ func removeListDefaults(listToRemoveDefaults *list.Model) {
 }
 
 func (m *Model) IsPlaying() bool {
-	return m != nil && m.PlayerProcess != nil && m.PlayerProcess.OtoPlayer != nil && m.PlayerProcess.OtoPlayer.IsPlaying()
+	if m == nil {
+		return false
+	}
+	if m.PlayerProcess != nil && m.PlayerProcess.HasControls() {
+		return m.PlayerProcess.IsPlaying()
+	}
+	return m.SelectedTrack != nil && m.playbackPending && !m.isPaused
 }
 
 func (m *Model) currentVolume() int {

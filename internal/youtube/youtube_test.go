@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -430,6 +431,9 @@ func TestSearchAndDownloadMusicWithOptions_SeekPassesSSBeforeInput(t *testing.T)
 	if msg.Generation != 7 || !msg.IsSeek {
 		t.Fatalf("unexpected msg metadata: Generation=%d IsSeek=%v", msg.Generation, msg.IsSeek)
 	}
+	if msg.StartOffsetSeconds != 42.5 {
+		t.Fatalf("msg.StartOffsetSeconds = %v, want 42.5", msg.StartOffsetSeconds)
+	}
 
 	ssIdx := slices.Index(seenArgs, "-ss")
 	inputIdx := slices.Index(seenArgs, "-i")
@@ -474,4 +478,74 @@ func TestByteCounterReader_OffsetAndGeneration(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for PlayedSecondsUpdateMsg")
 	}
+}
+
+type fakePlaybackStarter struct {
+	volume    float64
+	playCount int
+}
+
+func (f *fakePlaybackStarter) SetVolume(vol float64) {
+	f.volume = vol
+}
+
+func (f *fakePlaybackStarter) Play() {
+	f.playCount++
+}
+
+func TestApplyInitialPlayerState_RespectsPausedIntent(t *testing.T) {
+	t.Parallel()
+
+	t.Run("starts playing by default", func(t *testing.T) {
+		t.Parallel()
+		starter := &fakePlaybackStarter{}
+		applyInitialPlayerState(starter, PlaybackOptions{
+			InitialVolume: 0.75,
+			StartPaused:   false,
+		})
+		if starter.playCount != 1 {
+			t.Fatalf("playCount = %d, want 1", starter.playCount)
+		}
+		if starter.volume != 0.75 {
+			t.Fatalf("volume = %v, want 0.75", starter.volume)
+		}
+	})
+
+	t.Run("skips Play when StartPaused is true", func(t *testing.T) {
+		t.Parallel()
+		starter := &fakePlaybackStarter{}
+		applyInitialPlayerState(starter, PlaybackOptions{
+			InitialVolume: 0.5,
+			StartPaused:   true,
+		})
+		if starter.playCount != 0 {
+			t.Fatalf("playCount = %d, want 0", starter.playCount)
+		}
+	})
+
+	t.Run("PausedState atomic overrides StartPaused when toggled in flight", func(t *testing.T) {
+		t.Parallel()
+		pausedState := &atomic.Bool{}
+		pausedState.Store(true)
+		starter := &fakePlaybackStarter{}
+		applyInitialPlayerState(starter, PlaybackOptions{
+			InitialVolume: 0.5,
+			StartPaused:   false,
+			PausedState:   pausedState,
+		})
+		if starter.playCount != 0 {
+			t.Fatalf("playCount = %d, want 0 when PausedState is true", starter.playCount)
+		}
+
+		pausedState.Store(false)
+		resumedStarter := &fakePlaybackStarter{}
+		applyInitialPlayerState(resumedStarter, PlaybackOptions{
+			InitialVolume: 0.5,
+			StartPaused:   true,
+			PausedState:   pausedState,
+		})
+		if resumedStarter.playCount != 1 {
+			t.Fatalf("playCount = %d, want 1 when PausedState is false", resumedStarter.playCount)
+		}
+	})
 }

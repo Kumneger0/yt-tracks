@@ -12,9 +12,12 @@ import (
 	"github.com/charmbracelet/bubbles/list"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/godbus/dbus/v5"
 	musicpb "github.com/kumneger0/yt-tracks/gen"
+	"github.com/kumneger0/yt-tracks/gen/genconnect"
 	"github.com/kumneger0/yt-tracks/internal/queue"
 	"github.com/kumneger0/yt-tracks/internal/types"
+	"github.com/kumneger0/yt-tracks/internal/youtube"
 	"go.dalton.dog/bubbleup"
 )
 
@@ -2309,6 +2312,7 @@ func TestUpdate_SeekGenerationGuardsAndStreamCache(t *testing.T) {
 	model.playbackGen = 5
 	model.PlayedSeconds = 50
 	model.SelectedTrack = &SelectedTrack{
+		initialSetupDone: true,
 		PlaylistTrackObject: types.PlaylistTrackObject{
 			Track: &musicpb.Song{
 				VideoId:         testVideoID1,
@@ -2379,5 +2383,482 @@ func TestUpdate_SeekGenerationGuardsAndStreamCache(t *testing.T) {
 	}
 	if seekCmd != nil {
 		t.Fatalf("expected nil cmd on seek completion (skipping liked/prefetch), got %v", seekCmd)
+	}
+}
+
+type recordedDBusProp struct {
+	iface    string
+	property string
+	value    any
+}
+
+type recordedDBusSignal struct {
+	path   dbus.ObjectPath
+	name   string
+	values []any
+}
+
+type stubMusicClient struct {
+	genconnect.MusicServiceClient
+	checkSavedCalls int
+	savedResp       bool
+}
+
+func (s *stubMusicClient) CheckUserSavedTrack(_ context.Context, _ *musicpb.CheckUserSavedTrackRequest) (*musicpb.CheckUserSavedTrackResponse, error) {
+	s.checkSavedCalls++
+	return &musicpb.CheckUserSavedTrackResponse{IsSaved: s.savedResp}, nil
+}
+
+func newTestPlayerWithControls(playing bool) (*types.Player, *int, *int) {
+	isPlaying := playing
+	playCalls := 0
+	pauseCalls := 0
+	player := &types.Player{
+		Close: func() error { return nil },
+		PlayFunc: func() {
+			playCalls++
+			isPlaying = true
+		},
+		PauseFunc: func() {
+			pauseCalls++
+			isPlaying = false
+		},
+		IsPlayingFunc: func() bool {
+			return isPlaying
+		},
+	}
+	return player, &playCalls, &pauseCalls
+}
+
+func collectBatchMsgs(cmd tea.Cmd) []tea.Msg {
+	if cmd == nil {
+		return nil
+	}
+	msg := cmd()
+	if msg == nil {
+		return nil
+	}
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		var msgs []tea.Msg
+		for _, subCmd := range batch {
+			msgs = append(msgs, collectBatchMsgs(subCmd)...)
+		}
+		return msgs
+	}
+	return []tea.Msg{msg}
+}
+
+func TestUpdate_SeekMPRISPositionAndSeekedLifecycle(t *testing.T) {
+	t.Parallel()
+
+	model := newTestModel()
+	model.FocusedOn = Player
+	model.PlayedSeconds = 15
+	model.SelectedTrack = &SelectedTrack{
+		initialSetupDone: true,
+		PlaylistTrackObject: types.PlaylistTrackObject{
+			Track: &musicpb.Song{
+				VideoId:         testVideoID1,
+				Title:           testSongTitle,
+				DurationSeconds: 120,
+			},
+		},
+	}
+
+	var propWrites []recordedDBusProp
+	var signalEmits []recordedDBusSignal
+	model.DBusConn = &Instance{
+		setPropFunc: func(iface, property string, value any) error {
+			propWrites = append(propWrites, recordedDBusProp{iface: iface, property: property, value: value})
+			return nil
+		},
+		emitSignalFunc: func(path dbus.ObjectPath, name string, values ...any) error {
+			signalEmits = append(signalEmits, recordedDBusSignal{path: path, name: name, values: values})
+			return nil
+		},
+	}
+
+	res, _ := model.Update(tea.KeyMsg{Type: tea.KeyRight})
+	seekingModel := res.(Model)
+	seekingModel.cancelPlaybackForTest()
+
+	for _, write := range propWrites {
+		if write.property == mprisPropPosition {
+			t.Fatalf("expected Position not to be written before seek succeeds, got %+v", write)
+		}
+	}
+	if len(signalEmits) != 0 {
+		t.Fatalf("expected no Seeked signal before seek succeeds, got %+v", signalEmits)
+	}
+
+	// Stale seek response must not announce Position or Seeked.
+	stalePlayer, _, _ := newTestPlayerWithControls(true)
+	staleRes, _ := seekingModel.Update(types.SearchAndDownloadMusicMsg{
+		Player:     stalePlayer,
+		VideoID:    testVideoID1,
+		Generation: seekingModel.playbackGen + 99,
+		IsSeek:     true,
+	})
+	_ = staleRes
+	if len(signalEmits) != 0 {
+		t.Fatalf("expected no Seeked signal for stale generation, got %+v", signalEmits)
+	}
+
+	// Matching seek success writes Position and emits Seeked with target microseconds.
+	activePlayer, _, _ := newTestPlayerWithControls(true)
+	_, _ = seekingModel.Update(types.SearchAndDownloadMusicMsg{
+		Player:             activePlayer,
+		VideoID:            testVideoID1,
+		Generation:         seekingModel.playbackGen,
+		IsSeek:             true,
+		StartOffsetSeconds: 25,
+	})
+
+	wantMicros := int64(25 * 1_000_000)
+	sawPos := false
+	for _, write := range propWrites {
+		if write.iface == mprisPlayerInterface && write.property == mprisPropPosition && write.value == wantMicros {
+			sawPos = true
+		}
+	}
+	if !sawPos {
+		t.Fatalf("expected Position=%d written after seek success, got %+v", wantMicros, propWrites)
+	}
+	if len(signalEmits) != 1 {
+		t.Fatalf("signalEmits count = %d, want 1 (%+v)", len(signalEmits), signalEmits)
+	}
+	if signalEmits[0].path != mprisObjectPath || signalEmits[0].name != mprisSeekedSignal || len(signalEmits[0].values) != 1 || signalEmits[0].values[0] != wantMicros {
+		t.Fatalf("unexpected Seeked signal: %+v, want %s(%d)", signalEmits[0], mprisSeekedSignal, wantMicros)
+	}
+}
+
+func TestUpdate_EarlySeekRunsPendingInitialTrackSetupOnce(t *testing.T) {
+	t.Parallel()
+
+	client := &stubMusicClient{savedResp: true}
+	model := newTestModel()
+	model.FocusedOn = Player
+	model.YtMusicClient = client
+	model.SelectedTrack = &SelectedTrack{
+		initialSetupDone: false,
+		PlaylistTrackObject: types.PlaylistTrackObject{
+			Track: &musicpb.Song{
+				VideoId:         testVideoID1,
+				Title:           testSongTitle,
+				DurationSeconds: 180,
+			},
+		},
+	}
+
+	res, _ := model.Update(tea.KeyMsg{Type: tea.KeyRight})
+	seekingModel := res.(Model)
+	seekingModel.cancelPlaybackForTest()
+
+	firstPlayer, _, _ := newTestPlayerWithControls(true)
+	firstDoneRes, firstCmd := seekingModel.Update(types.SearchAndDownloadMusicMsg{
+		Player:             firstPlayer,
+		VideoID:            testVideoID1,
+		Generation:         seekingModel.playbackGen,
+		IsSeek:             true,
+		StartOffsetSeconds: 10,
+	})
+	firstDone := firstDoneRes.(Model)
+	if !firstDone.SelectedTrack.initialSetupDone {
+		t.Fatal("expected initialSetupDone to be marked true after first successful seek response")
+	}
+	if firstCmd == nil {
+		t.Fatal("expected initial liked-state lookup cmd to run on first successful seek when setup was pending")
+	}
+
+	msgs := collectBatchMsgs(firstCmd)
+	var savedMsg *types.CheckUserSavedTrackResponseMsg
+	for _, item := range msgs {
+		if typed, ok := item.(types.CheckUserSavedTrackResponseMsg); ok {
+			savedMsg = &typed
+		}
+	}
+	if savedMsg == nil {
+		t.Fatalf("expected CheckUserSavedTrackResponseMsg in batch msgs, got %+v", msgs)
+	}
+	if client.checkSavedCalls != 1 {
+		t.Fatalf("checkSavedCalls = %d, want 1", client.checkSavedCalls)
+	}
+
+	likedRes, _ := firstDone.Update(*savedMsg)
+	likedModel := likedRes.(Model)
+	if !likedModel.SelectedTrack.isLiked {
+		t.Fatal("expected isLiked to become true from pending initial lookup")
+	}
+
+	// Subsequent ordinary seek should NOT repeat initial setup.
+	secondSeekRes, _ := likedModel.Update(tea.KeyMsg{Type: tea.KeyRight})
+	secondSeeking := secondSeekRes.(Model)
+	secondSeeking.cancelPlaybackForTest()
+
+	secondPlayer, _, _ := newTestPlayerWithControls(true)
+	_, secondCmd := secondSeeking.Update(types.SearchAndDownloadMusicMsg{
+		Player:             secondPlayer,
+		VideoID:            testVideoID1,
+		Generation:         secondSeeking.playbackGen,
+		IsSeek:             true,
+		StartOffsetSeconds: 20,
+	})
+	if secondCmd != nil {
+		t.Fatalf("expected nil cmd on subsequent seek after initial setup completed, got %v", secondCmd)
+	}
+	if client.checkSavedCalls != 1 {
+		t.Fatalf("checkSavedCalls = %d after second seek, want 1", client.checkSavedCalls)
+	}
+}
+
+func TestUpdate_SeekPreservesPauseAndPendingPlayPauseIntent(t *testing.T) {
+	t.Parallel()
+
+	t.Run("seeking a paused track keeps pause across consecutive pending seeks", func(t *testing.T) {
+		t.Parallel()
+
+		model := newTestModel()
+		model.FocusedOn = Player
+		model.PlayedSeconds = 30
+		initialPlayer, _, _ := newTestPlayerWithControls(false) // paused
+		model.PlayerProcess = initialPlayer
+		model.SelectedTrack = &SelectedTrack{
+			initialSetupDone: true,
+			PlaylistTrackObject: types.PlaylistTrackObject{
+				Track: &musicpb.Song{
+					VideoId:         testVideoID1,
+					Title:           testSongTitle,
+					DurationSeconds: 180,
+				},
+			},
+		}
+
+		var statuses []string
+		model.DBusConn = &Instance{
+			setPropFunc: func(_, property string, value any) error {
+				if property == mprisPropPlaybackStatus {
+					if str, ok := value.(string); ok {
+						statuses = append(statuses, str)
+					}
+				}
+				return nil
+			},
+		}
+
+		// First pending seek while paused.
+		res1, _ := model.Update(tea.KeyMsg{Type: tea.KeyRight})
+		pending1 := res1.(Model)
+		pending1.cancelPlaybackForTest()
+		if !pending1.isPaused {
+			t.Fatal("expected isPaused=true after seeking paused player")
+		}
+		if pending1.IsPlaying() {
+			t.Fatal("expected IsPlaying()=false while paused seek is pending")
+		}
+		if pending1.pendingPausedState == nil || !pending1.pendingPausedState.Load() {
+			t.Fatal("expected pendingPausedState to be true after seeking paused player")
+		}
+
+		// Second consecutive pending seek while PlayerProcess is nil.
+		res2, _ := pending1.Update(tea.KeyMsg{Type: tea.KeyRight})
+		pending2 := res2.(Model)
+		pending2.cancelPlaybackForTest()
+		if !pending2.isPaused {
+			t.Fatal("expected isPaused=true across consecutive pending seeks")
+		}
+		if pending2.pendingPausedState == nil || !pending2.pendingPausedState.Load() {
+			t.Fatal("expected pendingPausedState=true on second consecutive pending seek")
+		}
+
+		// Replacement arrives (mocked as if Play had started unless paused): applyPlaybackIntent pauses it.
+		replacement, replPlayCalls, replPauseCalls := newTestPlayerWithControls(true)
+		doneRes, _ := pending2.Update(types.SearchAndDownloadMusicMsg{
+			Player:             replacement,
+			VideoID:            testVideoID1,
+			Generation:         pending2.playbackGen,
+			IsSeek:             true,
+			StartOffsetSeconds: 50,
+		})
+		doneModel := doneRes.(Model)
+		if *replPauseCalls != 1 {
+			t.Fatalf("replacement PauseCalls = %d, want 1", *replPauseCalls)
+		}
+		if *replPlayCalls != 0 {
+			t.Fatalf("replacement PlayCalls = %d, want 0", *replPlayCalls)
+		}
+		if doneModel.IsPlaying() {
+			t.Fatal("expected doneModel.IsPlaying()=false when seek started paused")
+		}
+		if len(statuses) == 0 || statuses[len(statuses)-1] != mprisStatusPaused {
+			t.Fatalf("expected final MPRIS PlaybackStatus=%q, got %v", mprisStatusPaused, statuses)
+		}
+	})
+
+	t.Run("PlayPause while seek is pending updates atomic flag and final player state", func(t *testing.T) {
+		t.Parallel()
+
+		model := newTestModel()
+		model.FocusedOn = Player
+		model.PlayedSeconds = 20
+		initialPlayer, _, _ := newTestPlayerWithControls(true) // playing
+		model.PlayerProcess = initialPlayer
+		model.SelectedTrack = &SelectedTrack{
+			initialSetupDone: true,
+			PlaylistTrackObject: types.PlaylistTrackObject{
+				Track: &musicpb.Song{
+					VideoId:         testVideoID1,
+					Title:           testSongTitle,
+					DurationSeconds: 180,
+				},
+			},
+		}
+
+		var statuses []string
+		model.DBusConn = &Instance{
+			setPropFunc: func(_, property string, value any) error {
+				if property == mprisPropPlaybackStatus {
+					if str, ok := value.(string); ok {
+						statuses = append(statuses, str)
+					}
+				}
+				return nil
+			},
+		}
+
+		seekRes, _ := model.Update(tea.KeyMsg{Type: tea.KeyRight})
+		pending := seekRes.(Model)
+		pending.cancelPlaybackForTest()
+		if !pending.IsPlaying() {
+			t.Fatal("expected IsPlaying()=true while playing seek is pending")
+		}
+
+		// User triggers PlayPause via DBus while replacement is pending.
+		toggled, _ := pending.HandleMusicPausePlay()
+		if !toggled.isPaused {
+			t.Fatal("expected isPaused=true after PlayPause during pending seek")
+		}
+		if toggled.pendingPausedState == nil || !toggled.pendingPausedState.Load() {
+			t.Fatal("expected pendingPausedState to reflect pause toggle during pending seek")
+		}
+		if toggled.IsPlaying() {
+			t.Fatal("expected IsPlaying()=false after pausing during pending seek")
+		}
+		if len(statuses) == 0 || statuses[len(statuses)-1] != mprisStatusPaused {
+			t.Fatalf("expected MPRIS PlaybackStatus=%q, got %v", mprisStatusPaused, statuses)
+		}
+
+		replacement, _, pauseCalls := newTestPlayerWithControls(false)
+		doneRes, _ := toggled.Update(types.SearchAndDownloadMusicMsg{
+			Player:             replacement,
+			VideoID:            testVideoID1,
+			Generation:         toggled.playbackGen,
+			IsSeek:             true,
+			StartOffsetSeconds: 30,
+		})
+		done := doneRes.(Model)
+		if *pauseCalls != 1 {
+			t.Fatalf("pauseCalls = %d, want 1", *pauseCalls)
+		}
+		if done.IsPlaying() {
+			t.Fatal("expected replacement to remain paused")
+		}
+	})
+}
+
+func TestUpdate_SeekFailureReconcilesStateAndAllowsResume(t *testing.T) {
+	t.Parallel()
+
+	model := newTestModel()
+	model.FocusedOn = Player
+	model.PlayedSeconds = 25
+	model.CoreDepsPath = &youtube.CoreDepsPath{FFmpeg: "ffmpeg", YtDlp: "yt-dlp"}
+	initialPlayer, _, _ := newTestPlayerWithControls(true)
+	model.PlayerProcess = initialPlayer
+	model.SelectedTrack = &SelectedTrack{
+		initialSetupDone: true,
+		PlaylistTrackObject: types.PlaylistTrackObject{
+			Track: &musicpb.Song{
+				VideoId:         testVideoID1,
+				Title:           testSongTitle,
+				DurationSeconds: 180,
+			},
+		},
+	}
+
+	var propWrites []recordedDBusProp
+	var signalEmits []recordedDBusSignal
+	model.DBusConn = &Instance{
+		setPropFunc: func(iface, property string, value any) error {
+			propWrites = append(propWrites, recordedDBusProp{iface: iface, property: property, value: value})
+			return nil
+		},
+		emitSignalFunc: func(path dbus.ObjectPath, name string, values ...any) error {
+			signalEmits = append(signalEmits, recordedDBusSignal{path: path, name: name, values: values})
+			return nil
+		},
+	}
+
+	// Two consecutive pending seeks from confirmed position 25 -> 35 -> 65.
+	res1, _ := model.Update(tea.KeyMsg{Type: tea.KeyRight})
+	res2, _ := res1.(Model).Update(tea.KeyMsg{Type: tea.KeyShiftRight})
+	seeking := res2.(Model)
+	seeking.cancelPlaybackForTest()
+	if seeking.PlayedSeconds != 65 {
+		t.Fatalf("optimistic PlayedSeconds = %v, want 65", seeking.PlayedSeconds)
+	}
+
+	// Matching seek fails.
+	failedRes, alertCmd := seeking.Update(types.SearchAndDownloadMusicMsg{
+		VideoID:    testVideoID1,
+		Generation: seeking.playbackGen,
+		IsSeek:     true,
+		Err:        errors.New("network down"),
+	})
+	failed := failedRes.(Model)
+	if alertCmd == nil {
+		t.Fatal("expected error alert cmd on seek failure")
+	}
+	if failed.PlayedSeconds != 25 {
+		t.Fatalf("PlayedSeconds after seek failure = %v, want reverted 25", failed.PlayedSeconds)
+	}
+	if failed.hasPendingSeek || failed.playbackPending {
+		t.Fatalf("expected pending flags cleared after failure, got hasPendingSeek=%v playbackPending=%v", failed.hasPendingSeek, failed.playbackPending)
+	}
+	if failed.IsPlaying() {
+		t.Fatal("expected IsPlaying()=false after seek failure")
+	}
+	if len(signalEmits) != 0 {
+		t.Fatalf("expected no Seeked signal on seek failure, got %+v", signalEmits)
+	}
+
+	wantMicros := int64(25 * 1_000_000)
+	var lastPos any
+	var lastStatus any
+	for _, write := range propWrites {
+		switch write.property {
+		case mprisPropPosition:
+			lastPos = write.value
+		case mprisPropPlaybackStatus:
+			lastStatus = write.value
+		}
+	}
+	if lastPos != wantMicros {
+		t.Fatalf("reconciled MPRIS Position = %v, want %d", lastPos, wantMicros)
+	}
+	if lastStatus != mprisStatusPaused {
+		t.Fatalf("reconciled MPRIS PlaybackStatus = %v, want %q", lastStatus, mprisStatusPaused)
+	}
+
+	// Pressing PlayPause when stopped after failure resumes playback from confirmed position.
+	resumed, resumeCmd := failed.HandleMusicPausePlay()
+	resumed.cancelPlaybackForTest()
+	if resumeCmd == nil {
+		t.Fatal("expected HandleMusicPausePlay after seek failure to return playback cmd")
+	}
+	if !resumed.playbackPending || resumed.isPaused {
+		t.Fatalf("expected resumed state pending & unpaused, got playbackPending=%v isPaused=%v", resumed.playbackPending, resumed.isPaused)
+	}
+	if !resumed.hasPendingSeek || resumed.pendingSeekTarget != 25 {
+		t.Fatalf("expected resume from confirmed offset 25, got hasPendingSeek=%v target=%v", resumed.hasPendingSeek, resumed.pendingSeekTarget)
 	}
 }
