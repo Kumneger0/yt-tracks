@@ -2052,3 +2052,130 @@ func TestSelectedTrackViewCount_PrefetchedAndDownloaded(t *testing.T) {
 		t.Fatalf("expected View to render 12.3K views, got %q", downloaded.View())
 	}
 }
+
+func TestUpdate_VolumeAndMuteControls(t *testing.T) {
+	t.Parallel()
+
+	t.Run("decrease, clamp, increase, and mute toggle update player", func(t *testing.T) {
+		t.Parallel()
+		model := newTestModel()
+		var volumeCalls []float64
+		model.PlayerProcess = &types.Player{
+			SetVolumeFunc: func(volume float64) {
+				volumeCalls = append(volumeCalls, volume)
+			},
+		}
+
+		res, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'-'}})
+		updated := res.(Model)
+		if updated.currentVolume() != 95 {
+			t.Fatalf("Volume after '-': want 95, got %d", updated.currentVolume())
+		}
+
+		res, _ = updated.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'+'}})
+		updated = res.(Model)
+		if updated.currentVolume() != 100 {
+			t.Fatalf("Volume after '+': want 100, got %d", updated.currentVolume())
+		}
+
+		res, _ = updated.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'='}})
+		updated = res.(Model)
+		if updated.currentVolume() != 100 {
+			t.Fatalf("Volume clamped after '=': want 100, got %d", updated.currentVolume())
+		}
+
+		res, _ = updated.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'-'}})
+		updated = res.(Model)
+		if updated.currentVolume() != 95 {
+			t.Fatalf("Volume after second '-': want 95, got %d", updated.currentVolume())
+		}
+
+		res, _ = updated.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+		updated = res.(Model)
+		if !updated.IsMuted || updated.effectiveVolumeFloat() != 0 {
+			t.Fatalf("expected muted state with 0 effective volume, got muted=%v eff=%v", updated.IsMuted, updated.effectiveVolumeFloat())
+		}
+
+		res, _ = updated.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+		updated = res.(Model)
+		if updated.IsMuted || updated.currentVolume() != 95 {
+			t.Fatalf("expected unmuted at 95, got muted=%v vol=%d", updated.IsMuted, updated.currentVolume())
+		}
+
+		res, _ = updated.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+		updated = res.(Model)
+		res, _ = updated.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'='}})
+		updated = res.(Model)
+		if updated.IsMuted || updated.currentVolume() != 100 {
+			t.Fatalf("expected '=' while muted to unmute and raise to 100, got muted=%v vol=%d", updated.IsMuted, updated.currentVolume())
+		}
+
+		volZero := 0
+		updated.Volume = &volZero
+		res, _ = updated.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'-'}})
+		updated = res.(Model)
+		if updated.currentVolume() != 0 {
+			t.Fatalf("Volume clamped at 0: want 0, got %d", updated.currentVolume())
+		}
+
+		wantCalls := []float64{0.95, 1.0, 1.0, 0.95, 0.0, 0.95, 0.0, 1.0, 0.0}
+		if len(volumeCalls) != len(wantCalls) {
+			t.Fatalf("volumeCalls = %v, want %v", volumeCalls, wantCalls)
+		}
+		for idx, want := range wantCalls {
+			if volumeCalls[idx] != want {
+				t.Fatalf("volumeCalls[%d] = %v, want %v", idx, volumeCalls[idx], want)
+			}
+		}
+	})
+
+	t.Run("ignored while SearchBar is focused", func(t *testing.T) {
+		t.Parallel()
+		model := newTestModel()
+		model.FocusedOn = SearchBar
+		model.Search.Focus()
+		vol80 := 80
+		model.Volume = &vol80
+
+		for _, r := range []rune{'+', '=', '-', 'm'} {
+			res, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+			model = res.(Model)
+		}
+		if model.currentVolume() != 80 || model.IsMuted {
+			t.Fatalf("expected volume/mute unchanged while typing in SearchBar, got vol=%d muted=%v", model.currentVolume(), model.IsMuted)
+		}
+		if model.Search.Value() != "+=-m" {
+			t.Fatalf("Search.Value() = %q, want %q", model.Search.Value(), "+=-m")
+		}
+	})
+
+	t.Run("applied when SearchAndDownloadMusicMsg arrives", func(t *testing.T) {
+		t.Parallel()
+		model := newTestModel()
+		vol40 := 40
+		model.Volume = &vol40
+		model.SelectedTrack = &SelectedTrack{
+			PlaylistTrackObject: types.PlaylistTrackObject{
+				Track: &musicpb.Song{VideoId: testVideoID1, Title: testSongTitle},
+			},
+		}
+
+		var appliedVolume float64 = -1
+		player := &types.Player{
+			SetVolumeFunc: func(volume float64) {
+				appliedVolume = volume
+			},
+		}
+		res, _ := model.Update(types.SearchAndDownloadMusicMsg{
+			Player:  player,
+			VideoID: testVideoID1,
+		})
+		updated := res.(Model)
+		if updated.PlayerProcess != player {
+			t.Fatal("expected PlayerProcess to be set")
+		}
+		if appliedVolume != 0.4 {
+			t.Fatalf("appliedVolume = %v, want 0.4", appliedVolume)
+		}
+	})
+}

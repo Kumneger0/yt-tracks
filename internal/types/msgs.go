@@ -117,7 +117,21 @@ type NextTrackMsg struct {
 type Player struct {
 	OtoPlayer         *oto.Player
 	Close             func() error
+	SetVolumeFunc     func(float64)
 	ByteCounterReader *ByteCounterReader
+}
+
+func (player *Player) SetVolume(volume float64) {
+	if player == nil {
+		return
+	}
+	if player.SetVolumeFunc != nil {
+		player.SetVolumeFunc(volume)
+		return
+	}
+	if player.OtoPlayer != nil {
+		player.OtoPlayer.SetVolume(volume)
+	}
 }
 
 type ByteCounterReader struct {

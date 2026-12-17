@@ -322,6 +322,7 @@ func runApp(cmd *cobra.Command, opts appOptions) error {
 		initialViewMode = ui.NormalMode
 	}
 
+	initialVolume := 100
 	model := ui.Model{
 		BreadcrumbItems:    initialBreadcrumbs,
 		FocusedOn:          ui.SideView,
@@ -334,6 +335,7 @@ func runApp(cmd *cobra.Command, opts appOptions) error {
 		StartInLofiMode:    opts.startLofi,
 		InitialLofiStation: opts.lofiStation,
 		CustomLofiStreams:  lofi.CustomStreams(flags.ConfigFromFile.LofiStreams),
+		Volume:             &initialVolume,
 	}
 
 	dims := ui.CalculateLayoutDimensions(&model)
