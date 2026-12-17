@@ -71,6 +71,9 @@ Install both using your OS package manager:
 | `Space` | Player Focused | Play / Pause current track |
 | `n` | Player Focused | Skip to next track (Queue &rarr; Context &rarr; History) |
 | `b` | Player Focused | Skip to previous track from history |
+| `+` / `=` | Global (Non-Input) | Increase playback volume by 5% (unmutes if muted) |
+| `-` | Global (Non-Input) | Decrease playback volume by 5% |
+| `m` | Global (Non-Input) | Toggle mute / unmute playback volume |
 | `Ctrl + l` | Global | Toggle Synced Lyrics View overlay (supports mouse wheel & `j`/`k` scrolling) |
 | `q` / `Ctrl + c` | Non-Input | Quit `yt-tracks` cleanly |
 
