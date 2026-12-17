@@ -90,7 +90,7 @@ func (m *Model) refreshLofiPlaybackContext(contextTracks []*types.PlaylistTrackO
 
 func (m *Model) applyLofiStreamList(streams []lofi.Stream, preserveSelection bool) ([]*types.PlaylistTrackObject, tea.Cmd) {
 	var selectedID string
-	if preserveSelection {
+	if preserveSelection && m.SelectedPlayListItems.Index() > 0 {
 		if current, ok := m.SelectedPlayListItems.SelectedItem().(types.LofiStreamItem); ok {
 			selectedID = current.ID
 		}
@@ -184,10 +184,20 @@ func (m Model) enterLofiStreamView() (Model, []lofi.Stream, []*types.PlaylistTra
 	if syncCmd != nil {
 		cmds = append(cmds, syncCmd)
 	}
-	if !m.LofiDirectoryLoaded {
-		cmds = append(cmds, fetchLofiDirectoryCmd())
+	var fetchCmd tea.Cmd
+	m, fetchCmd = m.startLofiDirectoryFetch()
+	if fetchCmd != nil {
+		cmds = append(cmds, fetchCmd)
 	}
 	return m, streams, contextTracks, cmds
+}
+
+func (m Model) startLofiDirectoryFetch() (Model, tea.Cmd) {
+	if m.LofiDirectoryLoaded || m.LofiDirectoryLoading {
+		return m, nil
+	}
+	m.LofiDirectoryLoading = true
+	return m, fetchLofiDirectoryCmd()
 }
 
 func (m Model) openLofiStreamView() (Model, tea.Cmd) {
@@ -214,10 +224,11 @@ func (m Model) startLofiStream(stationQuery string) (Model, tea.Cmd) {
 }
 
 func (m Model) handleLofiDirectoryLoaded(msg types.LofiDirectoryLoadedMsg) (Model, tea.Cmd) {
-	m.LofiDirectoryLoaded = true
+	m.LofiDirectoryLoading = false
 	if msg.Err != nil {
 		slog.Warn("failed to load lofi radio directory", "err", msg.Err)
 	} else {
+		m.LofiDirectoryLoaded = true
 		m.LofiDirectoryStreams = msg.Items
 	}
 
@@ -233,17 +244,30 @@ func (m Model) handleLofiDirectoryLoaded(msg types.LofiDirectoryLoadedMsg) (Mode
 		syncCmd = m.refreshLofiPlaybackContext(contextTracks)
 	}
 
+	var cmds []tea.Cmd
+	if syncCmd != nil {
+		cmds = append(cmds, syncCmd)
+	}
+	if msg.Err != nil && isViewingLofi {
+		cmds = append(cmds, m.Alert.NewAlertCmd(bubbleup.ErrorKey, "Could not load lofi radio directory; showing built-in stations"))
+	}
+
 	pending := m.PendingLofiStation
 	m.PendingLofiStation = ""
 	if pending == "" || len(streams) == 0 {
-		return m, syncCmd
+		return m, tea.Batch(cmds...)
 	}
 
 	if len(contextTracks) == 0 {
 		contextTracks = buildLofiContextTracks(streams)
 	}
 
-	return m.playMatchedLofiStream(streams, contextTracks, pending)
+	var playCmd tea.Cmd
+	m, playCmd = m.playMatchedLofiStream(streams, contextTracks, pending)
+	if playCmd != nil {
+		cmds = append(cmds, playCmd)
+	}
+	return m, tea.Batch(cmds...)
 }
 
 func (m Model) handleLofiStreamItemEnter(selectedItem types.LofiStreamItem) (Model, tea.Cmd) {

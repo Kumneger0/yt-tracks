@@ -137,6 +137,7 @@ type Model struct {
 	CustomLofiStreams    []lofi.Stream
 	LofiDirectoryStreams []types.LofiStreamItem
 	LofiDirectoryLoaded  bool
+	LofiDirectoryLoading bool
 	PendingLofiStation   string
 }
 
@@ -157,7 +158,10 @@ func (m Model) Init() tea.Cmd {
 	loadHomeCmd := func() tea.Msg {
 		return types.LoadHomePageMsg{}
 	}
-	return tea.Batch(m.Alert.Init(), SendLoadingCmd(), loadHomeCmd, tea.SetWindowTitle("yt-tracks"))
+	loadLofiCmd := func() tea.Msg {
+		return types.LoadLofiDirectoryMsg{}
+	}
+	return tea.Batch(m.Alert.Init(), SendLoadingCmd(), loadHomeCmd, loadLofiCmd, tea.SetWindowTitle("yt-tracks"))
 }
 
 func renderBreadcrumbs(items []types.Breadcrumb) string {
@@ -192,6 +196,9 @@ func (m Model) View() string {
 	sideBarView := getStyle(&m, dimensions.ContentHeight, dimensions.SidebarWidth, SideView).Render(m.SideBarList.View())
 	searchBar := renderSearchBar(&m, dimensions.MainWidth)
 	breadcrumb := renderBreadcrumbs(m.BreadcrumbItems)
+	if m.MainViewMode == NormalMode && m.NormalViewKind == NormalViewLofi && m.LofiDirectoryLoading {
+		breadcrumb += dimmerStyle.Render("  ⟳ Loading stations...")
+	}
 	var mainView string
 	switch {
 	case m.IsSearchLoading:
