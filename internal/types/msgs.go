@@ -76,9 +76,10 @@ type CheckUserSavedTrackResponseMsg struct {
 }
 
 type LikeUnlikeTrackResponseMsg struct {
-	TrackID string
-	Liked   bool
-	Err     error
+	TrackID    string
+	TrackTitle string
+	Liked      bool
+	Err        error
 }
 
 type SearchAndDownloadMusicMsg struct {

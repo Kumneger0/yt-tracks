@@ -831,10 +831,14 @@ func (m Model) handleSearchMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 			alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
 			return m, alertCmd
 		}
+		title := strings.TrimSpace(msg.TrackTitle)
 		if m.SelectedTrack != nil && m.SelectedTrack.Track != nil && m.SelectedTrack.Track.VideoId == msg.TrackID {
 			m.SelectedTrack.isLiked = msg.Liked
+			if title == "" {
+				title = strings.TrimSpace(m.SelectedTrack.Track.Title)
+			}
 		}
-		return m, nil
+		return m, m.Alert.NewAlertCmd(bubbleup.InfoKey, formatLikeToastMessage(title, msg.Liked))
 	default:
 		return m, nil
 	}
@@ -1193,9 +1197,27 @@ func (m *Model) openPlaylistManagementModal() (Model, tea.Cmd) {
 	)
 }
 
+func formatLikeToastMessage(title string, liked bool) string {
+	trimmedTitle := strings.TrimSpace(title)
+	if liked {
+		if trimmedTitle != "" {
+			return fmt.Sprintf("Added \"%s\" to liked songs", trimmedTitle)
+		}
+		return "Added song to liked songs"
+	}
+	if trimmedTitle != "" {
+		return fmt.Sprintf("Removed \"%s\" from liked songs", trimmedTitle)
+	}
+	return "Removed song from liked songs"
+}
+
 func (m *Model) handleLikeTrack() (Model, tea.Cmd) {
+	if m.FocusedOn == SearchBar {
+		return *m, nil
+	}
 	if m.SelectedTrack != nil && m.SelectedTrack.IsYouTubeTrack() {
 		trackID := m.SelectedTrack.Track.VideoId
+		trackTitle := m.SelectedTrack.Track.Title
 		shouldRemove := m.SelectedTrack.isLiked
 		targetLikedState := !shouldRemove
 
@@ -1210,9 +1232,10 @@ func (m *Model) handleLikeTrack() (Model, tea.Cmd) {
 				slog.Error(err.Error())
 			}
 			return types.LikeUnlikeTrackResponseMsg{
-				TrackID: trackID,
-				Liked:   targetLikedState,
-				Err:     err,
+				TrackID:    trackID,
+				TrackTitle: trackTitle,
+				Liked:      targetLikedState,
+				Err:        err,
 			}
 		}
 		return *m, cmd
