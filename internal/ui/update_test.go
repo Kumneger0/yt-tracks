@@ -1843,3 +1843,159 @@ func TestHandlePlaylistTrackEnter_LiveTrackSkipsGetSongRelated(t *testing.T) {
 		t.Fatal("expected non-nil playback cmd")
 	}
 }
+
+func TestHandleLofiDirectoryLoaded_KeepsTopPositionWhenSelectionUntouched(t *testing.T) {
+	t.Parallel()
+
+	model := newTestModel()
+	model, _ = model.openLofiStreamView()
+	if model.SelectedPlayListItems.Index() != 0 {
+		t.Fatalf("initial index = %d, want 0", model.SelectedPlayListItems.Index())
+	}
+
+	res, _ := model.Update(types.LofiDirectoryLoadedMsg{
+		Items: []types.LofiStreamItem{
+			{
+				ID:          testLofi247ID,
+				Name:        testLofi247Name,
+				Description: testChilloutTag,
+				URL:         testLofi247URL,
+				Votes:       1361,
+				Bitrate:     128,
+			},
+		},
+	})
+	updated := res.(Model)
+
+	if updated.SelectedPlayListItems.Index() != 0 {
+		t.Fatalf("Index() = %d, want 0 when selection was untouched", updated.SelectedPlayListItems.Index())
+	}
+	selected, ok := updated.SelectedPlayListItems.SelectedItem().(types.LofiStreamItem)
+	if !ok || selected.Name != testLofi247Name {
+		t.Fatalf("expected top popular station %q selected, got %+v", testLofi247Name, selected)
+	}
+}
+
+func TestLofiDirectoryLoading_StateDedupAndIndicator(t *testing.T) {
+	t.Parallel()
+
+	model := newTestModel()
+	res, cmd := model.Update(types.LoadLofiDirectoryMsg{})
+	loading := res.(Model)
+	if !loading.LofiDirectoryLoading {
+		t.Fatal("expected LofiDirectoryLoading to be true after LoadLofiDirectoryMsg")
+	}
+	if cmd == nil {
+		t.Fatal("expected non-nil fetch cmd from LoadLofiDirectoryMsg")
+	}
+
+	deduped, dupCmd := loading.Update(types.LoadLofiDirectoryMsg{})
+	if dupCmd != nil {
+		t.Fatal("expected nil cmd when directory fetch is already in flight")
+	}
+
+	lofiView, openCmd := deduped.(Model).openLofiStreamView()
+	if openCmd != nil {
+		t.Fatal("expected openLofiStreamView not to trigger duplicate directory fetch while loading")
+	}
+	if !strings.Contains(lofiView.View(), "Loading stations...") {
+		t.Fatalf("expected View to show loading indicator while LofiDirectoryLoading, got %q", lofiView.View())
+	}
+
+	loadedRes, _ := lofiView.Update(types.LofiDirectoryLoadedMsg{
+		Items: []types.LofiStreamItem{
+			{
+				ID:    testLofi247ID,
+				Name:  testLofi247Name,
+				URL:   testLofi247URL,
+				Votes: 1361,
+			},
+		},
+	})
+	loaded := loadedRes.(Model)
+	if loaded.LofiDirectoryLoading {
+		t.Fatal("expected LofiDirectoryLoading to be cleared after LofiDirectoryLoadedMsg")
+	}
+	if !loaded.LofiDirectoryLoaded {
+		t.Fatal("expected LofiDirectoryLoaded to be true after successful load")
+	}
+	if strings.Contains(loaded.View(), "Loading stations...") {
+		t.Fatal("expected loading indicator to disappear after LofiDirectoryLoadedMsg")
+	}
+}
+
+func TestHandleLofiDirectoryLoaded_ErrorAllowsRetryAndScopesToast(t *testing.T) {
+	t.Parallel()
+
+	t.Run("background failure on home view suppresses toast and allows retry", func(t *testing.T) {
+		t.Parallel()
+		model := newTestModel()
+		model.MainViewMode = HomePageMode
+		model.LofiDirectoryLoading = true
+
+		res, cmd := model.Update(types.LofiDirectoryLoadedMsg{Err: errors.New("network timeout")})
+		updated := res.(Model)
+		if updated.LofiDirectoryLoading {
+			t.Fatal("expected LofiDirectoryLoading to be false after error")
+		}
+		if updated.LofiDirectoryLoaded {
+			t.Fatal("expected LofiDirectoryLoaded to remain false after error")
+		}
+		if cmd != nil {
+			t.Fatalf("expected nil cmd on background error off lofi view, got %v", cmd)
+		}
+
+		retried, retryCmd := updated.openLofiStreamView()
+		if !retried.LofiDirectoryLoading || retryCmd == nil {
+			t.Fatal("expected opening lofi view after failed prefetch to retry directory fetch")
+		}
+	})
+
+	t.Run("failure while viewing lofi shows error toast and allows retry", func(t *testing.T) {
+		t.Parallel()
+		model := newTestModel()
+		model, _ = model.openLofiStreamView()
+
+		res, cmd := model.Update(types.LofiDirectoryLoadedMsg{Err: errors.New("network timeout")})
+		updated := res.(Model)
+		if updated.LofiDirectoryLoading || updated.LofiDirectoryLoaded {
+			t.Fatalf("unexpected loading/loaded flags after error: loading=%v loaded=%v", updated.LofiDirectoryLoading, updated.LofiDirectoryLoaded)
+		}
+		if cmd == nil {
+			t.Fatal("expected error toast cmd when directory fails while viewing lofi")
+		}
+		alertRes, _ := updated.Update(cmd())
+		if !strings.Contains(alertRes.(Model).View(), "Could not load lofi radio directory") {
+			t.Fatalf("expected error toast in View, got %q", alertRes.(Model).View())
+		}
+	})
+}
+
+func TestInit_PrefetchesLofiDirectory(t *testing.T) {
+	t.Parallel()
+
+	model := newTestModel()
+	initCmd := model.Init()
+	if initCmd == nil {
+		t.Fatal("expected non-nil Init cmd")
+	}
+
+	batchMsg, ok := initCmd().(tea.BatchMsg)
+	if !ok {
+		t.Fatalf("expected tea.BatchMsg from Init(), got %T", initCmd())
+	}
+
+	foundLofiPrefetch := false
+	for _, subCmd := range batchMsg {
+		if subCmd == nil {
+			continue
+		}
+		if _, isLofiLoad := subCmd().(types.LoadLofiDirectoryMsg); isLofiLoad {
+			foundLofiPrefetch = true
+			break
+		}
+	}
+	if !foundLofiPrefetch {
+		t.Fatal("expected Init() batch to include types.LoadLofiDirectoryMsg")
+	}
+}

@@ -641,7 +641,7 @@ func isPlaylistMessage(msg tea.Msg) bool {
 	case types.WatchPlaylistItemsMsg, types.CreatePlaylistMsg, types.CreatePlaylistResponseMsg,
 		types.AddToPlaylistMsg, types.AddToPlaylistResponseMsg, types.RemoveFromPlaylistMsg,
 		types.RemoveFromPlaylistResponseMsg, types.UpdatePlaylistMsg, types.RelatedSongsMsg,
-		types.LyricsMsg, types.StartLofiStreamMsg, types.LofiDirectoryLoadedMsg:
+		types.LyricsMsg, types.StartLofiStreamMsg, types.LoadLofiDirectoryMsg, types.LofiDirectoryLoadedMsg:
 		return true
 	default:
 		return false
@@ -698,37 +698,43 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 }
 
+func (m Model) handleWatchPlaylistItemsMessage(msg types.WatchPlaylistItemsMsg) (tea.Model, tea.Cmd) {
+	if msg.Err != nil {
+		alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
+		return m, alertCmd
+	}
+	if msg.WatchPlaylistItems == nil {
+		slog.Error("Failed to fetch watch playlist items")
+		return m, nil
+	}
+	var currentlyPlayingTrackID string
+	if m.SelectedTrack != nil && m.SelectedTrack.Track != nil {
+		currentlyPlayingTrackID = m.SelectedTrack.Track.VideoId
+	}
+	if currentlyPlayingTrackID != "" && currentlyPlayingTrackID != msg.SourceID {
+		return m, nil
+	}
+	for _, song := range msg.WatchPlaylistItems.Tracks {
+		if song.VideoId == currentlyPlayingTrackID {
+			continue
+		}
+		m.PlaybackContext = append(m.PlaybackContext, &types.PlaylistTrackObject{Track: song})
+	}
+	m.PlaybackContextName = ""
+	m.PlaybackContextKind = PlaybackContextDefault
+	return m, m.SyncQueueList()
+}
+
 func (m Model) handlePlaylistMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case types.StartLofiStreamMsg:
 		return m.startLofiStream(msg.StationQuery)
+	case types.LoadLofiDirectoryMsg:
+		return m.startLofiDirectoryFetch()
 	case types.LofiDirectoryLoadedMsg:
 		return m.handleLofiDirectoryLoaded(msg)
 	case types.WatchPlaylistItemsMsg:
-		if msg.Err != nil {
-			alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
-			return m, alertCmd
-		}
-		if msg.WatchPlaylistItems == nil {
-			slog.Error("Failed to fetch watch playlist items")
-			return m, nil
-		}
-		var currentlyPlayingTrackID string
-		if m.SelectedTrack != nil && m.SelectedTrack.Track != nil {
-			currentlyPlayingTrackID = m.SelectedTrack.Track.VideoId
-		}
-		if currentlyPlayingTrackID != "" && currentlyPlayingTrackID != msg.SourceID {
-			return m, nil
-		}
-		for _, song := range msg.WatchPlaylistItems.Tracks {
-			if song.VideoId == currentlyPlayingTrackID {
-				continue
-			}
-			m.PlaybackContext = append(m.PlaybackContext, &types.PlaylistTrackObject{Track: song})
-		}
-		m.PlaybackContextName = ""
-		m.PlaybackContextKind = PlaybackContextDefault
-		return m, m.SyncQueueList()
+		return m.handleWatchPlaylistItemsMessage(msg)
 	case types.CreatePlaylistMsg:
 		cmd := func() tea.Msg {
 			ctx, cancel := context.WithCancel(context.Background())

@@ -55,6 +55,8 @@ type StartLofiStreamMsg struct {
 
 type LoadHomePageMsg struct{}
 
+type LoadLofiDirectoryMsg struct{}
+
 type LofiDirectoryLoadedMsg struct {
 	Items []LofiStreamItem
 	Err   error

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -118,5 +119,49 @@ func TestFetchDirectoryFromMirrors_BoundsSlowMirrorAndFallsBack(t *testing.T) {
 	}
 	if len(stations) != 1 || stations[0].Name != "Fast Lofi" {
 		t.Fatalf("unexpected stations from fallback mirror: %+v", stations)
+	}
+}
+
+func TestFetchDirectoryFromMirrors_FetchesTagsConcurrently(t *testing.T) {
+	t.Parallel()
+
+	var inFlight atomic.Int32
+	allArrived := make(chan struct{})
+	var closeOnce sync.Once
+
+	concurrentMirror := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
+		if int(inFlight.Add(1)) == len(radioBrowserTags) {
+			closeOnce.Do(func() {
+				close(allArrived)
+			})
+		}
+
+		select {
+		case <-allArrived:
+		case <-req.Context().Done():
+			http.Error(writer, "timed out waiting for concurrent tag requests", http.StatusGatewayTimeout)
+			return
+		}
+
+		writer.Header().Set("Content-Type", "application/json")
+		if strings.Contains(req.URL.Path, "/bytag/lofi") {
+			_, _ = writer.Write([]byte(`[
+				{"stationuuid":"u-conc","name":"Concurrent Lofi","url_resolved":"https://stream.example/conc.mp3","tags":"lofi","codec":"MP3","bitrate":128,"votes":200,"clickcount":20,"lastcheckok":1,"hls":0}
+			]`))
+			return
+		}
+		_, _ = writer.Write([]byte(`[]`))
+	}))
+	defer concurrentMirror.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	stations, err := fetchDirectoryFromMirrors(ctx, concurrentMirror.Client(), []string{concurrentMirror.URL})
+	if err != nil {
+		t.Fatalf("expected concurrent tag fetches to succeed, got err=%v", err)
+	}
+	if len(stations) != 1 || stations[0].Name != "Concurrent Lofi" {
+		t.Fatalf("unexpected stations: %+v", stations)
 	}
 }

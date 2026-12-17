@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -104,18 +105,32 @@ func mirrorAttemptContext(ctx context.Context, remainingMirrors int) (context.Co
 }
 
 func fetchMirrorStations(ctx context.Context, client *http.Client, mirror string) ([]Stream, error) {
+	type tagFetchResult struct {
+		stations []rawDirectoryStation
+		err      error
+	}
+
+	results := make([]tagFetchResult, len(radioBrowserTags))
+	var waitGroup sync.WaitGroup
+	for idx, tag := range radioBrowserTags {
+		waitGroup.Go(func() {
+			rawStations, err := fetchTagStations(ctx, client, mirror, tag)
+			results[idx] = tagFetchResult{stations: rawStations, err: err}
+		})
+	}
+	waitGroup.Wait()
+
 	collected := make([]Stream, 0, radioBrowserTagLimit*len(radioBrowserTags))
 	var lastErr error
 	anySucceeded := false
 
-	for _, tag := range radioBrowserTags {
-		rawStations, err := fetchTagStations(ctx, client, mirror, tag)
-		if err != nil {
-			lastErr = err
+	for _, res := range results {
+		if res.err != nil {
+			lastErr = res.err
 			continue
 		}
 		anySucceeded = true
-		for _, raw := range rawStations {
+		for _, raw := range res.stations {
 			if parsed, ok := parseDirectoryStation(raw); ok {
 				collected = append(collected, parsed)
 			}
