@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -73,6 +74,27 @@ type PlaybackOptions struct {
 	StartOffsetSeconds float64
 	Generation         uint64
 	IsSeek             bool
+	StartPaused        bool
+	PausedState        *atomic.Bool
+}
+
+func (opts PlaybackOptions) shouldStartPaused() bool {
+	if opts.PausedState != nil {
+		return opts.PausedState.Load()
+	}
+	return opts.StartPaused
+}
+
+type playbackStarter interface {
+	SetVolume(float64)
+	Play()
+}
+
+func applyInitialPlayerState(player playbackStarter, opts PlaybackOptions) {
+	player.SetVolume(clampVolume(opts.InitialVolume))
+	if !opts.shouldStartPaused() {
+		player.Play()
+	}
 }
 
 func clampStartOffset(seconds float64) float64 {
@@ -114,20 +136,22 @@ func SearchAndDownloadMusicWithOptions(
 
 		if coreDepsPath == nil {
 			return types.SearchAndDownloadMusicMsg{
-				Player:     nil,
-				VideoID:    videoID,
-				Err:        errors.New("failed to find necessary dependencies"),
-				Generation: opts.Generation,
-				IsSeek:     opts.IsSeek,
+				Player:             nil,
+				VideoID:            videoID,
+				Err:                errors.New("failed to find necessary dependencies"),
+				Generation:         opts.Generation,
+				IsSeek:             opts.IsSeek,
+				StartOffsetSeconds: startOffset,
 			}
 		}
 		if coreDepsPath.FFmpeg == "" {
 			return types.SearchAndDownloadMusicMsg{
-				Player:     nil,
-				VideoID:    videoID,
-				Err:        errors.New("ffmpeg path is required for playback"),
-				Generation: opts.Generation,
-				IsSeek:     opts.IsSeek,
+				Player:             nil,
+				VideoID:            videoID,
+				Err:                errors.New("ffmpeg path is required for playback"),
+				Generation:         opts.Generation,
+				IsSeek:             opts.IsSeek,
+				StartOffsetSeconds: startOffset,
 			}
 		}
 
@@ -151,11 +175,12 @@ func SearchAndDownloadMusicWithOptions(
 					slog.Error(err.Error())
 				}
 				return types.SearchAndDownloadMusicMsg{
-					Player:     nil,
-					VideoID:    videoID,
-					Err:        err,
-					Generation: opts.Generation,
-					IsSeek:     opts.IsSeek,
+					Player:             nil,
+					VideoID:            videoID,
+					Err:                err,
+					Generation:         opts.Generation,
+					IsSeek:             opts.IsSeek,
+					StartOffsetSeconds: startOffset,
 				}
 			}
 			streamURL = result
@@ -175,12 +200,13 @@ func SearchAndDownloadMusicWithOptions(
 		if err != nil {
 			slog.Error(err.Error())
 			return types.SearchAndDownloadMusicMsg{
-				Player:            nil,
-				VideoID:           videoID,
-				StreamAndDuration: streamURL,
-				Err:               err,
-				Generation:        opts.Generation,
-				IsSeek:            opts.IsSeek,
+				Player:             nil,
+				VideoID:            videoID,
+				StreamAndDuration:  streamURL,
+				Err:                err,
+				Generation:         opts.Generation,
+				IsSeek:             opts.IsSeek,
+				StartOffsetSeconds: startOffset,
 			}
 		}
 
@@ -217,12 +243,13 @@ func SearchAndDownloadMusicWithOptions(
 			_ = ffStderr.Close()
 			slog.Error(err.Error())
 			return types.SearchAndDownloadMusicMsg{
-				Player:            nil,
-				VideoID:           videoID,
-				StreamAndDuration: streamURL,
-				Err:               err,
-				Generation:        opts.Generation,
-				IsSeek:            opts.IsSeek,
+				Player:             nil,
+				VideoID:            videoID,
+				StreamAndDuration:  streamURL,
+				Err:                err,
+				Generation:         opts.Generation,
+				IsSeek:             opts.IsSeek,
+				StartOffsetSeconds: startOffset,
 			}
 		}
 
@@ -241,11 +268,12 @@ func SearchAndDownloadMusicWithOptions(
 				return nil
 			}
 			return types.SearchAndDownloadMusicMsg{
-				Player:     nil,
-				VideoID:    videoID,
-				Err:        err,
-				Generation: opts.Generation,
-				IsSeek:     opts.IsSeek,
+				Player:             nil,
+				VideoID:            videoID,
+				Err:                err,
+				Generation:         opts.Generation,
+				IsSeek:             opts.IsSeek,
+				StartOffsetSeconds: startOffset,
 			}
 		}
 
@@ -273,12 +301,13 @@ func SearchAndDownloadMusicWithOptions(
 				return nil
 			}
 			return types.SearchAndDownloadMusicMsg{
-				Player:            nil,
-				StreamAndDuration: streamURL,
-				VideoID:           videoID,
-				Err:               err,
-				Generation:        opts.Generation,
-				IsSeek:            opts.IsSeek,
+				Player:             nil,
+				StreamAndDuration:  streamURL,
+				VideoID:            videoID,
+				Err:                err,
+				Generation:         opts.Generation,
+				IsSeek:             opts.IsSeek,
+				StartOffsetSeconds: startOffset,
 			}
 		}
 		if ready != nil {
@@ -305,8 +334,7 @@ func SearchAndDownloadMusicWithOptions(
 
 		player := otoCtx.NewPlayer(counter)
 		player.SetBufferSize(0)
-		player.SetVolume(clampVolume(opts.InitialVolume))
-		player.Play()
+		applyInitialPlayerState(player, opts)
 
 		var once sync.Once
 		cleanup := func() error {
@@ -334,11 +362,12 @@ func SearchAndDownloadMusicWithOptions(
 				Close:             cleanup,
 				SetVolumeFunc:     player.SetVolume,
 			},
-			VideoID:           videoID,
-			StreamAndDuration: streamURL,
-			Err:               nil,
-			Generation:        opts.Generation,
-			IsSeek:            opts.IsSeek,
+			VideoID:            videoID,
+			StreamAndDuration:  streamURL,
+			Err:                nil,
+			Generation:         opts.Generation,
+			IsSeek:             opts.IsSeek,
+			StartOffsetSeconds: startOffset,
 		}
 	}
 }

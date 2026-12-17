@@ -13,6 +13,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
@@ -27,18 +28,27 @@ import (
 )
 
 const (
-	keyTab               = "tab"
-	keyShiftTab          = "shift+tab"
-	keyEnter             = "enter"
-	keyDown              = "down"
-	keyLeft              = "left"
-	keyRight             = "right"
-	keyCtrlC             = "ctrl+c"
-	noLyricsLiveMsg      = "Lyrics are not available for live lofi streams."
-	lrclibTimeout        = 15 * time.Second
-	timeoutErrorMessage  = "Request timed out. Please check your connection and try again."
-	seekStepSeconds      = 10.0
-	seekLargeStepSeconds = 30.0
+	keyTab                                  = "tab"
+	keyShiftTab                             = "shift+tab"
+	keyEnter                                = "enter"
+	keyDown                                 = "down"
+	keyLeft                                 = "left"
+	keyRight                                = "right"
+	keyCtrlC                                = "ctrl+c"
+	noLyricsLiveMsg                         = "Lyrics are not available for live lofi streams."
+	lrclibTimeout                           = 15 * time.Second
+	timeoutErrorMessage                     = "Request timed out. Please check your connection and try again."
+	seekStepSeconds                         = 10.0
+	seekLargeStepSeconds                    = 30.0
+	mprisObjectPath         dbus.ObjectPath = "/org/mpris/MediaPlayer2"
+	mprisPlayerInterface                    = "org.mpris.MediaPlayer2.Player"
+	mprisSeekedSignal                       = "org.mpris.MediaPlayer2.Player.Seeked"
+	mprisPropPosition                       = "Position"
+	mprisPropPlaybackStatus                 = "PlaybackStatus"
+	mprisPropVolume                         = "Volume"
+	mprisPropMetadata                       = "Metadata"
+	mprisStatusPlaying                      = "Playing"
+	mprisStatusPaused                       = "Paused"
 )
 
 func formatUserError(err error) string {
@@ -326,8 +336,11 @@ func (m Model) handleSearchAndDownloadMusicMessage(msg types.SearchAndDownloadMu
 		}
 		return m, nil
 	}
+	m.playbackPending = false
+	m.pendingPausedState = nil
 	if msg.Err != nil {
 		slog.Error(msg.Err.Error())
+		m.reconcilePlaybackFailure(msg.IsSeek)
 		alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
 		return m, alertCmd
 	}
@@ -355,11 +368,20 @@ func (m Model) handleSearchAndDownloadMusicMessage(msg types.SearchAndDownloadMu
 			m.SelectedTrack.viewCount = msg.StreamAndDuration.ViewCount
 		}
 	}
+	m.PlayerProcess = msg.Player
+	m.applyPlayerVolume()
+	m.applyPlaybackIntent(msg.Player)
 	if msg.IsSeek {
-		m.PlayerProcess = msg.Player
-		m.applyPlayerVolume()
+		m.confirmSeekPlayback(msg)
+	} else {
+		m.hasPendingSeek = false
+		m.pendingSeekTarget = 0
+		m.confirmedPlayedSeconds = m.PlayedSeconds
+	}
+	if msg.IsSeek && m.SelectedTrack.initialSetupDone {
 		return m, nil
 	}
+	m.SelectedTrack.initialSetupDone = true
 	var likedCmd tea.Cmd
 	if m.SelectedTrack.IsYouTubeTrack() {
 		likedCmd = func() tea.Msg {
@@ -410,8 +432,6 @@ func (m Model) handleSearchAndDownloadMusicMessage(msg types.SearchAndDownloadMu
 			return msg
 		}
 	}
-	m.PlayerProcess = msg.Player
-	m.applyPlayerVolume()
 	return m, tea.Batch(likedCmd, nextTrackStreamURLAndDurationCMD)
 }
 
@@ -882,11 +902,12 @@ func (m Model) handlePlaybackMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.Generation != 0 && msg.Generation != m.playbackGen {
 			return m, nil
 		}
-		if m.SelectedTrack == nil || m.SelectedTrack.Track == nil {
+		if m.SelectedTrack == nil || m.SelectedTrack.Track == nil || m.hasPendingSeek {
 			return m, nil
 		}
 		oldSec := int(m.PlayedSeconds)
 		m.PlayedSeconds = msg.CurrentSeconds
+		m.confirmedPlayedSeconds = msg.CurrentSeconds
 		if int(m.PlayedSeconds) == oldSec {
 			return m, nil
 		}
@@ -1712,15 +1733,75 @@ func (m *Model) applyPlayerVolume() {
 	if m.PlayerProcess != nil {
 		m.PlayerProcess.SetVolume(vol)
 	}
-	if m.DBusConn != nil && m.DBusConn.Props != nil {
-		if dbusErr := m.DBusConn.Props.Set(
-			"org.mpris.MediaPlayer2.Player",
-			"Volume",
-			dbus.MakeVariant(vol),
-		); dbusErr != nil {
-			slog.Error(dbusErr.Error())
+	if dbusErr := m.DBusConn.setProperty(mprisPropVolume, vol); dbusErr != nil {
+		slog.Error(dbusErr.Error())
+	}
+}
+
+func (m *Model) setMPRISPlaybackStatus(status string) {
+	if dbusErr := m.DBusConn.setProperty(mprisPropPlaybackStatus, status); dbusErr != nil {
+		slog.Error(dbusErr.Error())
+	}
+}
+
+func (m *Model) setMPRISPosition(seconds float64) {
+	if dbusErr := m.DBusConn.setProperty(mprisPropPosition, int64(seconds*1_000_000)); dbusErr != nil {
+		slog.Error(dbusErr.Error())
+	}
+}
+
+func (m *Model) emitMPRISSeeked(seconds float64) {
+	if dbusErr := m.DBusConn.emitSignal(mprisObjectPath, mprisSeekedSignal, int64(seconds*1_000_000)); dbusErr != nil {
+		slog.Error(dbusErr.Error())
+	}
+}
+
+func (m *Model) applyPlaybackIntent(player *types.Player) {
+	if player == nil {
+		return
+	}
+	if m.isPaused {
+		player.Pause()
+		m.setMPRISPlaybackStatus(mprisStatusPaused)
+		return
+	}
+	if player.HasControls() && !player.IsPlaying() {
+		player.Play()
+	}
+	m.setMPRISPlaybackStatus(mprisStatusPlaying)
+}
+
+func (m *Model) confirmSeekPlayback(msg types.SearchAndDownloadMusicMsg) {
+	confirmedPos := m.PlayedSeconds
+	switch {
+	case m.hasPendingSeek:
+		confirmedPos = m.pendingSeekTarget
+	case msg.StartOffsetSeconds > 0:
+		confirmedPos = msg.StartOffsetSeconds
+	}
+	m.hasPendingSeek = false
+	m.pendingSeekTarget = 0
+	m.PlayedSeconds = confirmedPos
+	m.confirmedPlayedSeconds = confirmedPos
+	m.setMPRISPosition(confirmedPos)
+	m.emitMPRISSeeked(confirmedPos)
+	if m.CurrentLyrics != nil {
+		m.updateLyricsView()
+	}
+}
+
+func (m *Model) reconcilePlaybackFailure(isSeek bool) {
+	if isSeek || m.hasPendingSeek {
+		m.PlayedSeconds = m.confirmedPlayedSeconds
+		m.hasPendingSeek = false
+		m.pendingSeekTarget = 0
+		if m.CurrentLyrics != nil {
+			m.updateLyricsView()
 		}
 	}
+	m.isPaused = true
+	m.setMPRISPosition(m.confirmedPlayedSeconds)
+	m.setMPRISPlaybackStatus(mprisStatusPaused)
 }
 
 func clampSeekTarget(currentSeconds, deltaSeconds float64, durationSeconds int32) float64 {
@@ -1737,10 +1818,20 @@ func (m Model) seekTrack(deltaSeconds float64) (Model, tea.Cmd) {
 		return m, nil
 	}
 
+	if !m.hasPendingSeek {
+		m.confirmedPlayedSeconds = m.PlayedSeconds
+	}
+
 	target := clampSeekTarget(m.PlayedSeconds, deltaSeconds, m.SelectedTrack.Track.DurationSeconds)
+	m.hasPendingSeek = true
+	m.pendingSeekTarget = target
 	m.PlayedSeconds = target
 	if m.CurrentLyrics != nil {
 		m.updateLyricsView()
+	}
+
+	if m.PlayerProcess != nil && m.PlayerProcess.HasControls() {
+		m.isPaused = !m.PlayerProcess.IsPlaying()
 	}
 
 	if m.playbackCancel != nil {
@@ -1755,6 +1846,11 @@ func (m Model) seekTrack(deltaSeconds float64) (Model, tea.Cmd) {
 	}
 
 	m.playbackGen++
+	m.playbackPending = true
+	pausedState := &atomic.Bool{}
+	pausedState.Store(m.isPaused)
+	m.pendingPausedState = pausedState
+
 	playCtx, cancel := context.WithCancel(context.Background())
 	m.playbackCancel = cancel
 
@@ -1768,18 +1864,10 @@ func (m Model) seekTrack(deltaSeconds float64) (Model, tea.Cmd) {
 			StartOffsetSeconds: target,
 			Generation:         m.playbackGen,
 			IsSeek:             true,
+			StartPaused:        m.isPaused,
+			PausedState:        pausedState,
 		},
 	)
-
-	if m.DBusConn != nil && m.DBusConn.Props != nil {
-		if dbusErr := m.DBusConn.Props.Set(
-			"org.mpris.MediaPlayer2.Player",
-			"Position",
-			dbus.MakeVariant(int64(target*1_000_000)),
-		); dbusErr != nil {
-			slog.Error(dbusErr.Error())
-		}
-	}
 
 	return m, cmd
 }
@@ -1934,41 +2022,81 @@ func (m Model) addMusicToQueue() (Model, tea.Cmd) {
 	return m, tea.Batch(toastCmd, m.SyncQueueList())
 }
 
+func (m Model) resumeStoppedTrack() (Model, tea.Cmd) {
+	if m.SelectedTrack == nil || m.SelectedTrack.Track == nil || m.CoreDepsPath == nil {
+		return m, nil
+	}
+	if m.playbackCancel != nil {
+		m.playbackCancel()
+		m.playbackCancel = nil
+	}
+	m.isPaused = false
+	m.playbackPending = true
+	m.playbackGen++
+	pausedState := &atomic.Bool{}
+	m.pendingPausedState = pausedState
+
+	playCtx, cancel := context.WithCancel(context.Background())
+	m.playbackCancel = cancel
+
+	startOffset := 0.0
+	isSeek := false
+	if m.SelectedTrack.IsYouTubeTrack() && m.confirmedPlayedSeconds > 0 {
+		startOffset = m.confirmedPlayedSeconds
+		isSeek = true
+		m.hasPendingSeek = true
+		m.pendingSeekTarget = startOffset
+	}
+
+	trackCopy := m.SelectedTrack.PlaylistTrackObject
+	cmd := youtube.SearchAndDownloadMusicWithOptions(
+		playCtx,
+		&trackCopy,
+		m.CoreDepsPath,
+		youtube.PlaybackOptions{
+			InitialVolume:      m.effectiveVolumeFloat(),
+			StartOffsetSeconds: startOffset,
+			Generation:         m.playbackGen,
+			IsSeek:             isSeek,
+			StartPaused:        false,
+			PausedState:        pausedState,
+		},
+	)
+	m.setMPRISPlaybackStatus(mprisStatusPlaying)
+	return m, cmd
+}
+
 func (m Model) HandleMusicPausePlay() (Model, tea.Cmd) {
-	if m.PlayerProcess == nil {
-		return m, nil
-	}
-	if m.PlayerProcess.OtoPlayer == nil {
-		return m, nil
-	}
-	if m.PlayerProcess.OtoPlayer.IsPlaying() {
-		m.PlayerProcess.OtoPlayer.Pause()
-
-		if m.DBusConn != nil {
-			dbusErr := m.DBusConn.Props.Set("org.mpris.MediaPlayer2.Player",
-				"PlaybackStatus",
-				dbus.MakeVariant("Paused"),
-			)
-			if dbusErr != nil {
-				slog.Error(dbusErr.Error())
-			}
+	if m.PlayerProcess != nil && m.PlayerProcess.HasControls() {
+		if m.PlayerProcess.IsPlaying() {
+			m.PlayerProcess.Pause()
+			m.isPaused = true
+			m.setMPRISPlaybackStatus(mprisStatusPaused)
+			return m, nil
 		}
-
+		m.PlayerProcess.Play()
+		m.isPaused = false
+		m.setMPRISPlaybackStatus(mprisStatusPlaying)
 		return m, nil
 	}
-
-	if m.DBusConn != nil {
-		dbusErr := m.DBusConn.Props.Set("org.mpris.MediaPlayer2.Player",
-			"PlaybackStatus",
-			dbus.MakeVariant("Playing"),
-		)
-
-		if dbusErr != nil {
-			slog.Error(dbusErr.Error())
-		}
+	if m.SelectedTrack == nil {
+		return m, nil
 	}
-
-	m.PlayerProcess.OtoPlayer.Play()
+	if m.playbackPending {
+		m.isPaused = !m.isPaused
+		if m.pendingPausedState != nil {
+			m.pendingPausedState.Store(m.isPaused)
+		}
+		if m.isPaused {
+			m.setMPRISPlaybackStatus(mprisStatusPaused)
+		} else {
+			m.setMPRISPlaybackStatus(mprisStatusPlaying)
+		}
+		return m, nil
+	}
+	if m.PlayerProcess == nil && m.CoreDepsPath != nil {
+		return m.resumeStoppedTrack()
+	}
 	return m, nil
 }
 
@@ -2702,6 +2830,13 @@ func (m Model) PlaySelectedMusic(selectedMusic types.PlaylistTrackObject) (Model
 	}
 
 	m.playbackGen++
+	m.isPaused = false
+	m.playbackPending = true
+	m.hasPendingSeek = false
+	m.pendingSeekTarget = 0
+	pausedState := &atomic.Bool{}
+	m.pendingPausedState = pausedState
+
 	playCtx, cancel := context.WithCancel(context.Background())
 	m.playbackCancel = cancel
 	cmd := youtube.SearchAndDownloadMusicWithOptions(
@@ -2711,6 +2846,7 @@ func (m Model) PlaySelectedMusic(selectedMusic types.PlaylistTrackObject) (Model
 		youtube.PlaybackOptions{
 			InitialVolume: m.effectiveVolumeFloat(),
 			Generation:    m.playbackGen,
+			PausedState:   pausedState,
 		},
 	)
 	m.CurrentLyrics = nil
@@ -2730,28 +2866,14 @@ func (m Model) PlaySelectedMusic(selectedMusic types.PlaylistTrackObject) (Model
 		artURL:     artURL,
 	})
 
-	if m.DBusConn != nil {
-		dbusErr := m.DBusConn.Props.Set(
-			"org.mpris.MediaPlayer2.Player",
-			"Metadata",
-			dbus.MakeVariant(metadata),
-		)
-
-		if dbusErr != nil {
-			slog.Error(dbusErr.Error())
-		}
-
-		dbusErr = m.DBusConn.Props.Set("org.mpris.MediaPlayer2.Player",
-			"PlaybackStatus",
-			dbus.MakeVariant("Playing"),
-		)
-
-		if dbusErr != nil {
-			slog.Error(dbusErr.Error())
-		}
+	if dbusErr := m.DBusConn.setProperty(mprisPropMetadata, metadata); dbusErr != nil {
+		slog.Error(dbusErr.Error())
 	}
+	m.setMPRISPosition(0)
+	m.setMPRISPlaybackStatus(mprisStatusPlaying)
 	m.PendingLofiStation = ""
 	m.PlayedSeconds = 0
+	m.confirmedPlayedSeconds = 0
 	var initialViewCount int64
 	if selectedMusic.StreamAndDuration != nil && selectedMusic.StreamAndDuration.ViewCount > 0 {
 		initialViewCount = selectedMusic.StreamAndDuration.ViewCount
