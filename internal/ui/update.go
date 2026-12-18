@@ -1965,6 +1965,7 @@ func (m *Model) stopFinishedPlayback() {
 		}
 		m.PlayerProcess = nil
 	}
+	m.playbackGen++
 	m.playbackPending = false
 	m.pendingPausedState = nil
 	m.hasPendingSeek = false

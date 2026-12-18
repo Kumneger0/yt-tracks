@@ -417,36 +417,65 @@ func (m *Model) applyShuffleToPlaybackContext(anchorIndex int) {
 	m.PlaylistContextIndex = 0
 }
 
+func trackVideoID(track *types.PlaylistTrackObject) string {
+	if track == nil || track.Track == nil {
+		return ""
+	}
+	return track.Track.VideoId
+}
+
+func (m *Model) selectedVideoID() string {
+	if m.SelectedTrack == nil || m.SelectedTrack.Track == nil {
+		return ""
+	}
+	return m.SelectedTrack.Track.VideoId
+}
+
 func (m *Model) restorePlaybackContextOrder() {
 	if len(m.originalPlaybackContext) == 0 {
 		return
 	}
+	var active *types.PlaylistTrackObject
+	if idx := m.currentContextIndex(); idx >= 0 && idx < len(m.PlaybackContext) {
+		active = m.PlaybackContext[idx]
+	}
+
 	m.PlaybackContext = m.originalPlaybackContext
 	m.originalPlaybackContext = nil
 	m.PlaylistContextIndex = 0
-	if m.SelectedTrack == nil || m.SelectedTrack.Track == nil {
-		return
-	}
-	for idx, track := range m.PlaybackContext {
-		if track != nil && track.Track != nil && track.Track.VideoId == m.SelectedTrack.Track.VideoId {
+
+	if active != nil {
+		if idx := slices.Index(m.PlaybackContext, active); idx >= 0 {
 			m.PlaylistContextIndex = idx
 			return
 		}
 	}
+	videoID := m.selectedVideoID()
+	if videoID == "" {
+		return
+	}
+	if idx := slices.IndexFunc(m.PlaybackContext, func(track *types.PlaylistTrackObject) bool {
+		return trackVideoID(track) == videoID
+	}); idx >= 0 {
+		m.PlaylistContextIndex = idx
+	}
 }
 
-// reshufflePlaybackContextForWrap reshuffles when a repeat-all loop wraps,
-// making sure the track that just finished is not played twice in a row.
 func (m *Model) reshufflePlaybackContextForWrap() {
 	if len(m.PlaybackContext) <= 1 {
 		return
 	}
 	shuffled := slices.Clone(m.PlaybackContext)
 	m.shuffleSlice(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
-	if m.SelectedTrack != nil && m.SelectedTrack.Track != nil &&
-		shuffled[0] != nil && shuffled[0].Track != nil &&
-		shuffled[0].Track.VideoId == m.SelectedTrack.Track.VideoId {
-		shuffled[0], shuffled[1] = shuffled[1], shuffled[0]
+
+	finishedID := m.selectedVideoID()
+	if finishedID != "" && trackVideoID(shuffled[0]) == finishedID {
+		if idx := slices.IndexFunc(shuffled[1:], func(track *types.PlaylistTrackObject) bool {
+			id := trackVideoID(track)
+			return id != "" && id != finishedID
+		}); idx >= 0 {
+			shuffled[0], shuffled[idx+1] = shuffled[idx+1], shuffled[0]
+		}
 	}
 	m.PlaybackContext = shuffled
 	m.PlaylistContextIndex = 0
@@ -471,6 +500,9 @@ func (m *Model) contextQueueItems() []list.Item {
 		return nil
 	}
 	if startIdx < 0 || startIdx >= limit {
+		if startIdx >= limit && m.ShuffleEnabled && limit > 1 {
+			m.reshufflePlaybackContextForWrap()
+		}
 		startIdx = 0
 	}
 

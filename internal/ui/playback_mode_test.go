@@ -323,6 +323,95 @@ func TestRenderNowPlayingAndControls_ShowPlaybackModes(t *testing.T) {
 	}
 }
 
+func TestRestorePlaybackContextOrder_PreservesDuplicateOccurrence(t *testing.T) {
+	t.Parallel()
+
+	model := newModeTestModel(2, "a", "b", "a")
+	model.ShuffleEnabled = true
+	model.applyShuffleToPlaybackContext(2)
+
+	model.restorePlaybackContextOrder()
+	if model.PlaylistContextIndex != 2 {
+		t.Fatalf("PlaylistContextIndex = %d, want 2 (second occurrence of 'a')", model.PlaylistContextIndex)
+	}
+}
+
+func TestReshufflePlaybackContextForWrap_DuplicatesAndAllIdentical(t *testing.T) {
+	t.Parallel()
+
+	dupModel := newModeTestModel(3, "c", "a", "c", "c")
+	dupModel.RepeatMode = RepeatAll
+	dupModel.ShuffleEnabled = true
+	dupModel.reshufflePlaybackContextForWrap()
+	if got := dupModel.PlaybackContext[0].Track.VideoId; got != "a" {
+		t.Fatalf("first track after wrap = %q, want \"a\" (%v)", got, contextIDs(dupModel.PlaybackContext))
+	}
+
+	allSame := newModeTestModel(1, "x", "x", "x")
+	allSame.RepeatMode = RepeatAll
+	allSame.ShuffleEnabled = true
+	allSame.reshufflePlaybackContextForWrap()
+	if len(allSame.PlaybackContext) != 3 || allSame.PlaylistContextIndex != 0 {
+		t.Fatalf("unexpected all-identical wrap state: len=%d idx=%d", len(allSame.PlaybackContext), allSame.PlaylistContextIndex)
+	}
+}
+
+func TestSyncQueueList_RepeatAllShuffleWrapMatchesNextTrack(t *testing.T) {
+	t.Parallel()
+
+	model := newModeTestModel(2, "a", "b", "c")
+	model.RepeatMode = RepeatAll
+	model.ShuffleEnabled = true
+
+	model.SyncQueueList()
+	var previewIDs []string
+	for _, item := range model.QueueList.Items() {
+		if track, ok := item.(types.PlaylistTrackObject); ok && track.Track != nil {
+			previewIDs = append(previewIDs, track.Track.VideoId)
+		}
+	}
+	if len(previewIDs) != 3 {
+		t.Fatalf("expected 3 preview tracks, got %v", previewIDs)
+	}
+	if previewIDs[0] == "c" {
+		t.Fatalf("preview first track should not repeat finishing track 'c': %v", previewIDs)
+	}
+
+	nextTrack, _ := model.nextForwardTrack()
+	if nextTrack == nil || nextTrack.Track == nil {
+		t.Fatal("expected non-nil nextForwardTrack")
+	}
+	if nextTrack.Track.VideoId != previewIDs[0] {
+		t.Fatalf("nextForwardTrack = %q, want preview[0] = %q", nextTrack.Track.VideoId, previewIDs[0])
+	}
+}
+
+func TestStopFinishedPlayback_AdvancesGenerationToIgnoreStaleTicks(t *testing.T) {
+	t.Parallel()
+
+	model := newModeTestModel(1, "a", "b")
+	model.playbackGen = 4
+	model.PlayedSeconds = 98
+	model.confirmedPlayedSeconds = 98
+
+	res, cmd := model.Update(types.PlayedSecondsUpdateMsg{CurrentSeconds: 99.5, Generation: 4})
+	stopped := res.(Model)
+	if cmd != nil {
+		t.Fatal("expected nil cmd when stopping at end of context")
+	}
+	if stopped.playbackGen != 5 {
+		t.Fatalf("playbackGen = %d, want 5", stopped.playbackGen)
+	}
+	if stopped.PlayedSeconds != 0 {
+		t.Fatalf("PlayedSeconds = %v, want 0", stopped.PlayedSeconds)
+	}
+
+	staleRes, _ := stopped.Update(types.PlayedSecondsUpdateMsg{CurrentSeconds: 99.8, Generation: 4})
+	if staleRes.(Model).PlayedSeconds != 0 {
+		t.Fatalf("stale progress tick overwrote PlayedSeconds: got %v, want 0", staleRes.(Model).PlayedSeconds)
+	}
+}
+
 func containsAny(haystack string, needles ...string) bool {
 	for _, needle := range needles {
 		if strings.Contains(haystack, needle) {
