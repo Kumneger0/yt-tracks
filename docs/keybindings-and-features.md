@@ -74,6 +74,8 @@ Install both using your OS package manager:
 | `+` / `=` | Global (Non-Input) | Increase playback volume by 5% (unmutes if muted) |
 | `-` | Global (Non-Input) | Decrease playback volume by 5% |
 | `m` | Global (Non-Input) | Toggle mute / unmute playback volume |
+| `s` | Global (Non-Input) | Toggle shuffle for the current playback context (queued tracks still play first) |
+| `r` | Global (Non-Input, outside Queue List) | Cycle repeat mode: Off &rarr; All &rarr; One (`r` in Queue List still removes the highlighted track) |
 | `←` / `→` | Global (Non-Input) | Seek backward / forward 10 seconds |
 | `Shift + ←` / `Shift + →` | Global (Non-Input) | Seek backward / forward 30 seconds |
 | `Ctrl + l` | Global | Toggle Synced Lyrics View overlay (supports mouse wheel & `j`/`k` scrolling) |
