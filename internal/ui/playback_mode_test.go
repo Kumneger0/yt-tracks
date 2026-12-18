@@ -412,6 +412,100 @@ func TestStopFinishedPlayback_AdvancesGenerationToIgnoreStaleTicks(t *testing.T)
 	}
 }
 
+func TestSyncQueueList_RepeatAllShuffleWrapKeepsActiveContextUntilAdvance(t *testing.T) {
+	t.Parallel()
+
+	model := newModeTestModel(2, "a", "b", "c")
+	model.RepeatMode = RepeatAll
+	model.ShuffleEnabled = true
+	origOrder := contextIDs(model.PlaybackContext)
+
+	model.SyncQueueList()
+	if got := contextIDs(model.PlaybackContext); !slices.Equal(got, origOrder) {
+		t.Fatalf("SyncQueueList mutated active PlaybackContext: got %v, want %v", got, origOrder)
+	}
+	if model.PlaylistContextIndex != 2 {
+		t.Fatalf("SyncQueueList mutated PlaylistContextIndex: got %d, want 2", model.PlaylistContextIndex)
+	}
+	if len(model.pendingWrapContext) != 3 {
+		t.Fatalf("expected pendingWrapContext populated, got %v", contextIDs(model.pendingWrapContext))
+	}
+
+	previewFirst := model.pendingWrapContext[0].Track.VideoId
+	if previewFirst == "c" {
+		t.Fatalf("pendingWrapContext starts with finishing track 'c': %v", contextIDs(model.pendingWrapContext))
+	}
+	if next := model.peekNextTrack(); next == nil || next.Track.VideoId != previewFirst {
+		t.Fatalf("peekNextTrack = %v, want %q", next, previewFirst)
+	}
+
+	model.RepeatMode = RepeatOff
+	model.SyncQueueList()
+	if got := contextIDs(model.PlaybackContext); !slices.Equal(got, origOrder) {
+		t.Fatalf("active context changed after canceling RepeatAll: got %v, want %v", got, origOrder)
+	}
+}
+
+func TestRemoveTrackFromQueue_RemovesExactDuplicateOccurrence(t *testing.T) {
+	t.Parallel()
+
+	model := newModeTestModel(0, "x", "a", "b", "a")
+	model.FocusedOn = QueueList
+	model.ShuffleEnabled = true
+	model.shuffleFunc = noopShuffle
+	model, _ = pressKey(t, model, "s")
+	model.SyncQueueList()
+
+	secondA := model.PlaybackContext[3]
+	secondARow := 3
+	model.QueueList.Select(secondARow)
+	model, _ = pressKey(t, model, "r")
+
+	if len(model.PlaybackContext) != 3 {
+		t.Fatalf("expected 3 tracks left in context, got %v", contextIDs(model.PlaybackContext))
+	}
+	if slices.Contains(model.PlaybackContext, secondA) {
+		t.Fatal("expected the second duplicate 'a' pointer to be removed")
+	}
+	if model.PlaybackContext[1].Track.VideoId != "a" {
+		t.Fatalf("expected first duplicate 'a' preserved, got %v", contextIDs(model.PlaybackContext))
+	}
+	model, _ = pressKey(t, model, "s")
+	if got, want := contextIDs(model.PlaybackContext), []string{"x", "a", "b"}; !slices.Equal(got, want) {
+		t.Fatalf("restored order after removing second duplicate = %v, want %v", got, want)
+	}
+}
+
+func TestShuffle_PreservesPendingContextPositionForQueuedTrack(t *testing.T) {
+	t.Parallel()
+
+	model := newTestModel()
+	model.FocusedOn = Player
+	model.shuffleFunc = reverseShuffle
+	model.SetPlaybackContext(modeTestTracks("a", "b", "c", "d"), "Mix", 2)
+	model.SelectedTrack = &SelectedTrack{PlaylistTrackObject: *modeTestTrack("q")}
+
+	shuffled, _ := pressKey(t, model, "s")
+	if !shuffled.ShuffleEnabled {
+		t.Fatal("expected shuffle enabled")
+	}
+
+	restored, _ := pressKey(t, shuffled, "s")
+	if restored.ShuffleEnabled {
+		t.Fatal("expected shuffle disabled")
+	}
+	if got, want := contextIDs(restored.PlaybackContext), []string{"a", "b", "c", "d"}; !slices.Equal(got, want) {
+		t.Fatalf("restored context = %v, want %v", got, want)
+	}
+	if restored.PlaylistContextIndex != 2 {
+		t.Fatalf("restored PlaylistContextIndex = %d, want 2 (track c)", restored.PlaylistContextIndex)
+	}
+	next, _ := restored.nextForwardTrack()
+	if next == nil || next.Track.VideoId != "c" {
+		t.Fatalf("nextForwardTrack after restore = %v, want c", next)
+	}
+}
+
 func containsAny(haystack string, needles ...string) bool {
 	for _, needle := range needles {
 		if strings.Contains(haystack, needle) {

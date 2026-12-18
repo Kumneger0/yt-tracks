@@ -113,63 +113,65 @@ type Model struct {
 	LyricsView            viewport.Model
 	FocusedOn             FocusedOn
 	MainViewMode
-	PlayerProcess           *types.Player
-	playbackCancel          context.CancelFunc
-	playbackGen             uint64
-	playbackPending         bool
-	isPaused                bool
-	pendingPausedState      *atomic.Bool
-	hasPendingSeek          bool
-	pendingSeekTarget       float64
-	confirmedPlayedSeconds  float64
-	navigationCancel        context.CancelFunc
-	prefetchCancel          context.CancelFunc
-	lyricsCancel            context.CancelFunc
-	SelectedTrack           *SelectedTrack
-	PlayedSeconds           float64
-	Height                  int
-	Width                   int
-	LibraryWidth            int
-	MainViewWidth           int
-	PlayerSectionHeight     int
-	Search                  textinput.Model
-	Queue                   *queue.RingQueue
-	QueueList               list.Model
-	PlaybackContext         []*types.PlaylistTrackObject
-	ShuffleEnabled          bool
-	RepeatMode              RepeatMode
-	originalPlaybackContext []*types.PlaylistTrackObject
-	shuffleFunc             func(n int, swap func(i, j int))
-	PlaybackContextName     string
-	PlaybackContextKind     PlaybackContextKind
-	PendingContextName      string
-	PlaylistContextIndex    int
-	PlayHistory             []*types.PlaylistTrackObject
-	PlayHistoryIndex        int
-	YtMusicClient           genconnect.MusicServiceClient
-	DBusConn                *Instance
-	SearchQuery             string
-	IsSearchLoading         bool
-	SearchResult            list.Model
-	PaginationInfo          *types.PaginationInfo
-	IsOnPagination          bool
-	CoreDepsPath            *youtube.CoreDepsPath
-	HomePageData            *musicpb.GetHomePageResponse
-	HomePageList            list.Model
-	HomePageViewMode        HomePageViewMode
-	RelatedList             list.Model
-	RightColumnMode         RightColumnMode
-	CurrentLyrics           *musicpb.GetLyricsResponse
-	NormalViewKind          NormalViewKind
-	StartInLofiMode         bool
-	InitialLofiStation      string
-	CustomLofiStreams       []lofi.Stream
-	LofiDirectoryStreams    []types.LofiStreamItem
-	LofiDirectoryLoaded     bool
-	LofiDirectoryLoading    bool
-	PendingLofiStation      string
-	Volume                  *int
-	IsMuted                 bool
+	PlayerProcess            *types.Player
+	playbackCancel           context.CancelFunc
+	playbackGen              uint64
+	playbackPending          bool
+	isPaused                 bool
+	pendingPausedState       *atomic.Bool
+	hasPendingSeek           bool
+	pendingSeekTarget        float64
+	confirmedPlayedSeconds   float64
+	navigationCancel         context.CancelFunc
+	prefetchCancel           context.CancelFunc
+	lyricsCancel             context.CancelFunc
+	SelectedTrack            *SelectedTrack
+	PlayedSeconds            float64
+	Height                   int
+	Width                    int
+	LibraryWidth             int
+	MainViewWidth            int
+	PlayerSectionHeight      int
+	Search                   textinput.Model
+	Queue                    *queue.RingQueue
+	QueueList                list.Model
+	PlaybackContext          []*types.PlaylistTrackObject
+	ShuffleEnabled           bool
+	RepeatMode               RepeatMode
+	originalPlaybackContext  []*types.PlaylistTrackObject
+	pendingWrapContext       []*types.PlaylistTrackObject
+	savedPendingContextTrack *types.PlaylistTrackObject
+	shuffleFunc              func(n int, swap func(i, j int))
+	PlaybackContextName      string
+	PlaybackContextKind      PlaybackContextKind
+	PendingContextName       string
+	PlaylistContextIndex     int
+	PlayHistory              []*types.PlaylistTrackObject
+	PlayHistoryIndex         int
+	YtMusicClient            genconnect.MusicServiceClient
+	DBusConn                 *Instance
+	SearchQuery              string
+	IsSearchLoading          bool
+	SearchResult             list.Model
+	PaginationInfo           *types.PaginationInfo
+	IsOnPagination           bool
+	CoreDepsPath             *youtube.CoreDepsPath
+	HomePageData             *musicpb.GetHomePageResponse
+	HomePageList             list.Model
+	HomePageViewMode         HomePageViewMode
+	RelatedList              list.Model
+	RightColumnMode          RightColumnMode
+	CurrentLyrics            *musicpb.GetLyricsResponse
+	NormalViewKind           NormalViewKind
+	StartInLofiMode          bool
+	InitialLofiStation       string
+	CustomLofiStreams        []lofi.Stream
+	LofiDirectoryStreams     []types.LofiStreamItem
+	LofiDirectoryLoaded      bool
+	LofiDirectoryLoading     bool
+	PendingLofiStation       string
+	Volume                   *int
+	IsMuted                  bool
 }
 
 type Instance struct {
@@ -379,6 +381,8 @@ func (m *Model) UpdateListDimensions() {
 
 func (m *Model) SetPlaybackContext(tracks []*types.PlaylistTrackObject, name string, currentIndex int) {
 	m.originalPlaybackContext = nil
+	m.pendingWrapContext = nil
+	m.savedPendingContextTrack = nil
 	m.PlaybackContext = tracks
 	m.PlaybackContextName = name
 	m.PlaybackContextKind = PlaybackContextDefault
@@ -405,12 +409,17 @@ func (m *Model) applyShuffleToPlaybackContext(anchorIndex int) {
 	if m.originalPlaybackContext == nil {
 		m.originalPlaybackContext = slices.Clone(m.PlaybackContext)
 	}
+	m.pendingWrapContext = nil
 	shuffled := slices.Clone(m.PlaybackContext)
 	if anchorIndex >= 0 && anchorIndex < len(shuffled) {
+		m.savedPendingContextTrack = nil
 		shuffled[0], shuffled[anchorIndex] = shuffled[anchorIndex], shuffled[0]
 		rest := shuffled[1:]
 		m.shuffleSlice(len(rest), func(i, j int) { rest[i], rest[j] = rest[j], rest[i] })
 	} else {
+		if m.savedPendingContextTrack == nil && m.PlaylistContextIndex >= 0 && m.PlaylistContextIndex < len(m.PlaybackContext) {
+			m.savedPendingContextTrack = m.PlaybackContext[m.PlaylistContextIndex]
+		}
 		m.shuffleSlice(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
 	}
 	m.PlaybackContext = shuffled
@@ -440,6 +449,9 @@ func (m *Model) restorePlaybackContextOrder() {
 		active = m.PlaybackContext[idx]
 	}
 
+	pending := m.savedPendingContextTrack
+	m.savedPendingContextTrack = nil
+	m.pendingWrapContext = nil
 	m.PlaybackContext = m.originalPlaybackContext
 	m.originalPlaybackContext = nil
 	m.PlaylistContextIndex = 0
@@ -450,21 +462,22 @@ func (m *Model) restorePlaybackContextOrder() {
 			return
 		}
 	}
-	videoID := m.selectedVideoID()
-	if videoID == "" {
-		return
+	if videoID := m.selectedVideoID(); videoID != "" {
+		if idx := slices.IndexFunc(m.PlaybackContext, func(track *types.PlaylistTrackObject) bool {
+			return trackVideoID(track) == videoID
+		}); idx >= 0 {
+			m.PlaylistContextIndex = idx
+			return
+		}
 	}
-	if idx := slices.IndexFunc(m.PlaybackContext, func(track *types.PlaylistTrackObject) bool {
-		return trackVideoID(track) == videoID
-	}); idx >= 0 {
-		m.PlaylistContextIndex = idx
+	if pending != nil {
+		if idx := slices.Index(m.PlaybackContext, pending); idx >= 0 {
+			m.PlaylistContextIndex = idx
+		}
 	}
 }
 
-func (m *Model) reshufflePlaybackContextForWrap() {
-	if len(m.PlaybackContext) <= 1 {
-		return
-	}
+func (m *Model) computeShuffledWrapOrder() []*types.PlaylistTrackObject {
 	shuffled := slices.Clone(m.PlaybackContext)
 	m.shuffleSlice(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
 
@@ -477,8 +490,45 @@ func (m *Model) reshufflePlaybackContextForWrap() {
 			shuffled[0], shuffled[idx+1] = shuffled[idx+1], shuffled[0]
 		}
 	}
-	m.PlaybackContext = shuffled
+	return shuffled
+}
+
+func (m *Model) reshufflePlaybackContextForWrap() {
+	if len(m.PlaybackContext) <= 1 {
+		return
+	}
+	if len(m.pendingWrapContext) == len(m.PlaybackContext) {
+		m.PlaybackContext = m.pendingWrapContext
+	} else {
+		m.PlaybackContext = m.computeShuffledWrapOrder()
+	}
+	m.pendingWrapContext = nil
 	m.PlaylistContextIndex = 0
+}
+
+func (m *Model) contextPreviewOrder() (order []*types.PlaylistTrackObject, startIdx int, ok bool) {
+	limit := len(m.PlaybackContext)
+	if limit == 0 {
+		return nil, 0, false
+	}
+	startIdx = m.PlaylistContextIndex
+	if startIdx >= 0 && startIdx < limit && m.PlaybackContext[startIdx] != nil && m.PlaybackContext[startIdx].Track != nil &&
+		m.SelectedTrack != nil && m.SelectedTrack.Track != nil && m.SelectedTrack.Track.VideoId == m.PlaybackContext[startIdx].Track.VideoId {
+		startIdx++
+	}
+	if startIdx >= limit && m.RepeatMode != RepeatAll {
+		return nil, 0, false
+	}
+	if startIdx < 0 || startIdx >= limit {
+		if startIdx >= limit && m.ShuffleEnabled && limit > 1 {
+			if len(m.pendingWrapContext) != limit {
+				m.pendingWrapContext = m.computeShuffledWrapOrder()
+			}
+			return m.pendingWrapContext, 0, true
+		}
+		return m.PlaybackContext, 0, true
+	}
+	return m.PlaybackContext, startIdx, true
 }
 
 func (m *Model) setLofiPlaybackContext(tracks []*types.PlaylistTrackObject, currentIndex int) {
@@ -487,23 +537,9 @@ func (m *Model) setLofiPlaybackContext(tracks []*types.PlaylistTrackObject, curr
 }
 
 func (m *Model) contextQueueItems() []list.Item {
-	limit := len(m.PlaybackContext)
-	if limit == 0 {
+	order, startIdx, ok := m.contextPreviewOrder()
+	if !ok {
 		return nil
-	}
-	startIdx := m.PlaylistContextIndex
-	if startIdx >= 0 && startIdx < limit && m.PlaybackContext[startIdx] != nil && m.PlaybackContext[startIdx].Track != nil &&
-		m.SelectedTrack != nil && m.SelectedTrack.Track != nil && m.SelectedTrack.Track.VideoId == m.PlaybackContext[startIdx].Track.VideoId {
-		startIdx++
-	}
-	if startIdx >= limit && m.RepeatMode != RepeatAll {
-		return nil
-	}
-	if startIdx < 0 || startIdx >= limit {
-		if startIdx >= limit && m.ShuffleEnabled && limit > 1 {
-			m.reshufflePlaybackContextForWrap()
-		}
-		startIdx = 0
 	}
 
 	title := "Next Up"
@@ -511,9 +547,9 @@ func (m *Model) contextQueueItems() []list.Item {
 		title = "Next from " + m.PlaybackContextName
 	}
 	items := []list.Item{types.HomePageSectionItem{SectionTitle: title}}
-	for idx := startIdx; idx < limit; idx++ {
-		if m.PlaybackContext[idx] != nil {
-			items = append(items, *m.PlaybackContext[idx])
+	for idx := startIdx; idx < len(order); idx++ {
+		if order[idx] != nil {
+			items = append(items, *order[idx])
 		}
 	}
 	return items

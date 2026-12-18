@@ -767,6 +767,7 @@ func (m Model) handleWatchPlaylistItemsMessage(msg types.WatchPlaylistItemsMsg) 
 			m.originalPlaybackContext = append(m.originalPlaybackContext, track)
 		}
 	}
+	m.pendingWrapContext = nil
 	if m.ShuffleEnabled && len(m.PlaybackContext) > 1 {
 		m.applyShuffleToPlaybackContext(m.currentContextIndex())
 	}
@@ -1208,33 +1209,67 @@ func (m *Model) removeTrackFromQueue() (Model, tea.Cmd) {
 		}
 
 		if shouldIRemoveFromPlaybackContext {
-			itemIndex := -1
-			if selectedTrack, ok := m.QueueList.SelectedItem().(types.PlaylistTrackObject); ok {
-				if selectedTrack.Track != nil {
-					for i, track := range m.PlaybackContext {
-						if track != nil && track.Track != nil &&
-							track.Track.VideoId == selectedTrack.Track.VideoId {
-							itemIndex = i
-							break
-						}
-					}
-				}
-			}
-			if itemIndex != -1 && itemIndex < len(m.PlaybackContext) {
-				removed := m.PlaybackContext[itemIndex]
-				m.originalPlaybackContext = slices.DeleteFunc(m.originalPlaybackContext, func(track *types.PlaylistTrackObject) bool {
-					return track == removed
-				})
-				m.PlaybackContext = slices.Delete(slices.Clone(m.PlaybackContext), itemIndex, itemIndex+1)
-				if itemIndex < m.PlaylistContextIndex {
-					m.PlaylistContextIndex--
-				}
+			if removed := m.selectedContextTrackFromQueueList(); removed != nil {
+				m.removeContextTrackPointer(removed)
 				cmd = m.SyncQueueList()
 			}
 		}
 		return *m, cmd
 	}
 	return *m, nil
+}
+
+func (m *Model) selectedContextTrackFromQueueList() *types.PlaylistTrackObject {
+	selectedTrack, ok := m.QueueList.SelectedItem().(types.PlaylistTrackObject)
+	if !ok || selectedTrack.Track == nil {
+		return nil
+	}
+	order, startIdx, ok := m.contextPreviewOrder()
+	if !ok {
+		return nil
+	}
+	selectedRow := m.QueueList.Index()
+	headerOffset := 1
+	if m.Queue != nil && m.Queue.Len() > 0 {
+		headerOffset += m.Queue.Len() + 1
+	}
+	orderIdx := startIdx + (selectedRow - headerOffset)
+	if orderIdx >= startIdx && orderIdx < len(order) && order[orderIdx] != nil &&
+		trackVideoID(order[orderIdx]) == selectedTrack.Track.VideoId {
+		return order[orderIdx]
+	}
+	if idx := slices.IndexFunc(m.PlaybackContext, func(track *types.PlaylistTrackObject) bool {
+		return trackVideoID(track) == selectedTrack.Track.VideoId
+	}); idx >= 0 {
+		return m.PlaybackContext[idx]
+	}
+	return nil
+}
+
+func (m *Model) removeContextTrackPointer(removed *types.PlaylistTrackObject) {
+	if m.savedPendingContextTrack == removed {
+		if idx := slices.Index(m.originalPlaybackContext, removed); idx >= 0 && idx+1 < len(m.originalPlaybackContext) {
+			m.savedPendingContextTrack = m.originalPlaybackContext[idx+1]
+		} else {
+			m.savedPendingContextTrack = nil
+		}
+	}
+	if len(m.originalPlaybackContext) > 0 {
+		m.originalPlaybackContext = slices.DeleteFunc(slices.Clone(m.originalPlaybackContext), func(track *types.PlaylistTrackObject) bool {
+			return track == removed
+		})
+	}
+	if len(m.pendingWrapContext) > 0 {
+		m.pendingWrapContext = slices.DeleteFunc(slices.Clone(m.pendingWrapContext), func(track *types.PlaylistTrackObject) bool {
+			return track == removed
+		})
+	}
+	if itemIndex := slices.Index(m.PlaybackContext, removed); itemIndex >= 0 {
+		m.PlaybackContext = slices.Delete(slices.Clone(m.PlaybackContext), itemIndex, itemIndex+1)
+		if itemIndex < m.PlaylistContextIndex {
+			m.PlaylistContextIndex--
+		}
+	}
 }
 
 func (m *Model) openPlaylistManagementModal() (Model, tea.Cmd) {
@@ -1707,7 +1742,13 @@ func (m Model) peekNextTrack() *types.PlaylistTrackObject {
 			idx++
 		}
 		if idx >= len(m.PlaybackContext) {
-			if m.RepeatMode != RepeatAll || m.ShuffleEnabled {
+			if m.RepeatMode != RepeatAll {
+				return nil
+			}
+			if m.ShuffleEnabled {
+				if len(m.pendingWrapContext) > 0 {
+					return m.pendingWrapContext[0]
+				}
 				return nil
 			}
 			idx = 0
@@ -1766,6 +1807,7 @@ func (m Model) cycleRepeatMode() (Model, tea.Cmd) {
 	if m.FocusedOn == SearchBar {
 		return m, nil
 	}
+	m.pendingWrapContext = nil
 	var label string
 	switch m.RepeatMode {
 	case RepeatOff:
@@ -2367,6 +2409,8 @@ func appendToPlayHistory(model *Model, track *types.PlaylistTrackObject) {
 func (m Model) playStandaloneTrack(track types.PlaylistTrackObject) (Model, tea.Cmd) {
 	m.PlaybackContext = nil
 	m.originalPlaybackContext = nil
+	m.pendingWrapContext = nil
+	m.savedPendingContextTrack = nil
 	m.PlaybackContextName = ""
 	m.PlaybackContextKind = PlaybackContextDefault
 	m.PlaylistContextIndex = 0
