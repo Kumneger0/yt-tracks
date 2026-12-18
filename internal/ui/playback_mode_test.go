@@ -1,0 +1,333 @@
+package ui
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	musicpb "github.com/kumneger0/yt-tracks/gen"
+	"github.com/kumneger0/yt-tracks/internal/types"
+)
+
+func modeTestTrack(videoID string) *types.PlaylistTrackObject {
+	return &types.PlaylistTrackObject{
+		Track: &musicpb.Song{VideoId: videoID, Title: videoID, DurationSeconds: 100},
+	}
+}
+
+func modeTestTracks(ids ...string) []*types.PlaylistTrackObject {
+	tracks := make([]*types.PlaylistTrackObject, 0, len(ids))
+	for _, id := range ids {
+		tracks = append(tracks, modeTestTrack(id))
+	}
+	return tracks
+}
+
+func contextIDs(tracks []*types.PlaylistTrackObject) []string {
+	ids := make([]string, 0, len(tracks))
+	for _, track := range tracks {
+		ids = append(ids, track.Track.VideoId)
+	}
+	return ids
+}
+
+func reverseShuffle(n int, swap func(i, j int)) {
+	for i, j := 0, n-1; i < j; i, j = i+1, j-1 {
+		swap(i, j)
+	}
+}
+
+func noopShuffle(int, func(i, j int)) {}
+
+// newModeTestModel returns a model playing the track at currentIdx of ids.
+func newModeTestModel(currentIdx int, ids ...string) Model {
+	model := newTestModel()
+	model.FocusedOn = Player
+	model.shuffleFunc = reverseShuffle
+	model.SetPlaybackContext(modeTestTracks(ids...), "Mix", currentIdx)
+	current := *model.PlaybackContext[currentIdx]
+	model.SelectedTrack = &SelectedTrack{PlaylistTrackObject: current}
+	return model
+}
+
+func pressKey(t *testing.T, model Model, runes string) (Model, tea.Cmd) {
+	t.Helper()
+	res, cmd := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(runes)})
+	updated, ok := res.(Model)
+	if !ok {
+		t.Fatalf("unexpected model type %T", res)
+	}
+	return updated, cmd
+}
+
+func TestShuffle_ToggleKeepsCurrentFirstAndRestoresOrder(t *testing.T) {
+	t.Parallel()
+
+	model := newModeTestModel(1, "a", "b", "c", "d")
+
+	shuffled, _ := pressKey(t, model, "s")
+	if !shuffled.ShuffleEnabled {
+		t.Fatal("expected shuffle enabled after pressing s")
+	}
+	if got, want := contextIDs(shuffled.PlaybackContext), []string{"b", "d", "c", "a"}; !slices.Equal(got, want) {
+		t.Fatalf("shuffled context = %v, want %v", got, want)
+	}
+	if shuffled.PlaylistContextIndex != 0 {
+		t.Fatalf("PlaylistContextIndex = %d, want 0", shuffled.PlaylistContextIndex)
+	}
+
+	restored, _ := pressKey(t, shuffled, "s")
+	if restored.ShuffleEnabled {
+		t.Fatal("expected shuffle disabled after second press")
+	}
+	if got, want := contextIDs(restored.PlaybackContext), []string{"a", "b", "c", "d"}; !slices.Equal(got, want) {
+		t.Fatalf("restored context = %v, want %v", got, want)
+	}
+	if restored.PlaylistContextIndex != 1 {
+		t.Fatalf("restored PlaylistContextIndex = %d, want 1", restored.PlaylistContextIndex)
+	}
+}
+
+func TestShuffle_IgnoredInSearchBar(t *testing.T) {
+	t.Parallel()
+
+	model := newModeTestModel(0, "a", "b", "c")
+	model.FocusedOn = SearchBar
+	model.shuffleToggleForTest()
+	if model.ShuffleEnabled {
+		t.Fatal("expected shuffle to be ignored while search bar is focused")
+	}
+}
+
+func (m *Model) shuffleToggleForTest() {
+	updated, _ := m.toggleShuffle()
+	*m = updated
+}
+
+func TestShuffle_NewContextIsShuffledWhileEnabled(t *testing.T) {
+	t.Parallel()
+
+	model := newTestModel()
+	model.shuffleFunc = reverseShuffle
+	model.ShuffleEnabled = true
+	model.SetPlaybackContext(modeTestTracks("a", "b", "c", "d"), "Mix", 2)
+
+	if got, want := contextIDs(model.PlaybackContext), []string{"c", "d", "a", "b"}; !slices.Equal(got, want) {
+		t.Fatalf("context = %v, want %v", got, want)
+	}
+	if model.PlaylistContextIndex != 0 {
+		t.Fatalf("PlaylistContextIndex = %d, want 0", model.PlaylistContextIndex)
+	}
+}
+
+func TestShuffle_RemovedTrackIsNotResurrectedOnToggleOff(t *testing.T) {
+	t.Parallel()
+
+	model := newModeTestModel(0, "a", "b", "c", "d")
+	model.shuffleFunc = noopShuffle
+	model, _ = pressKey(t, model, "s")
+	model.SyncQueueList()
+
+	removeIdx := -1
+	for idx, item := range model.QueueList.Items() {
+		if track, ok := item.(types.PlaylistTrackObject); ok && track.Track.VideoId == "c" {
+			removeIdx = idx
+		}
+	}
+	if removeIdx == -1 {
+		t.Fatal("expected track c in queue list")
+	}
+	model.QueueList.Select(removeIdx)
+	model.FocusedOn = QueueList
+	model, _ = pressKey(t, model, "r")
+
+	if slices.Contains(contextIDs(model.PlaybackContext), "c") {
+		t.Fatalf("expected c removed from context, got %v", contextIDs(model.PlaybackContext))
+	}
+	model, _ = pressKey(t, model, "s")
+	if got, want := contextIDs(model.PlaybackContext), []string{"a", "b", "d"}; !slices.Equal(got, want) {
+		t.Fatalf("context after toggling off = %v, want %v", got, want)
+	}
+}
+
+func TestRepeat_CycleAndQueueListKeepsRemoveBehavior(t *testing.T) {
+	t.Parallel()
+
+	model := newModeTestModel(0, "a", "b")
+	for _, want := range []RepeatMode{RepeatAll, RepeatOne, RepeatOff} {
+		model, _ = pressKey(t, model, "r")
+		if model.RepeatMode != want {
+			t.Fatalf("RepeatMode = %v, want %v", model.RepeatMode, want)
+		}
+	}
+
+	model.FocusedOn = QueueList
+	model, _ = pressKey(t, model, "r")
+	if model.RepeatMode != RepeatOff {
+		t.Fatalf("r in queue list must not change repeat mode, got %v", model.RepeatMode)
+	}
+
+	model.FocusedOn = SearchBar
+	updated, cmd := model.cycleRepeatMode()
+	if cmd != nil || updated.RepeatMode != RepeatOff {
+		t.Fatal("expected repeat cycle ignored in search bar")
+	}
+}
+
+func TestRepeatOne_NaturalEndReplaysSameTrack(t *testing.T) {
+	t.Parallel()
+
+	model := newModeTestModel(0, "a", "b")
+	model.RepeatMode = RepeatOne
+	queued := modeTestTrack("q")
+	model.Queue.AddTrack(queued)
+	model.PlayedSeconds = 98
+
+	if next := model.peekNextTrack(); next != nil {
+		t.Fatalf("peekNextTrack with RepeatOne = %v, want nil", next)
+	}
+
+	res, cmd := model.Update(types.PlayedSecondsUpdateMsg{CurrentSeconds: 99.5})
+	updated := res.(Model)
+	if cmd == nil {
+		t.Fatal("expected replay cmd")
+	}
+	updated.cancelPlaybackForTest()
+	if updated.SelectedTrack.Track.VideoId != "a" {
+		t.Fatalf("SelectedTrack = %q, want a", updated.SelectedTrack.Track.VideoId)
+	}
+	if updated.Queue.Len() != 1 {
+		t.Fatalf("queue length = %d, want 1 (untouched)", updated.Queue.Len())
+	}
+	if updated.PlaylistContextIndex != 0 {
+		t.Fatalf("PlaylistContextIndex = %d, want 0", updated.PlaylistContextIndex)
+	}
+
+	manual, _ := pressKey(t, model, "n")
+	manual.cancelPlaybackForTest()
+	if manual.SelectedTrack.Track.VideoId != "q" {
+		t.Fatalf("manual next = %q, want q", manual.SelectedTrack.Track.VideoId)
+	}
+}
+
+func TestRepeatOff_StopsAtEndOfContext(t *testing.T) {
+	t.Parallel()
+
+	model := newModeTestModel(1, "a", "b")
+	closed := 0
+	model.PlayerProcess = &types.Player{Close: func() error {
+		closed++
+		return nil
+	}}
+	model.PlayedSeconds = 98
+
+	if next := model.peekNextTrack(); next != nil {
+		t.Fatalf("peekNextTrack at end with RepeatOff = %v, want nil", next)
+	}
+
+	res, cmd := model.Update(types.PlayedSecondsUpdateMsg{CurrentSeconds: 99.5})
+	stopped := res.(Model)
+	if cmd != nil {
+		t.Fatal("expected no cmd when playback stops")
+	}
+	if closed != 1 || stopped.PlayerProcess != nil {
+		t.Fatalf("expected player closed once and cleared, closed=%d player=%v", closed, stopped.PlayerProcess)
+	}
+	if !stopped.isPaused || stopped.PlayedSeconds != 0 || stopped.IsPlaying() {
+		t.Fatalf("expected stopped state, isPaused=%v played=%v playing=%v", stopped.isPaused, stopped.PlayedSeconds, stopped.IsPlaying())
+	}
+
+	manual, manualCmd := pressKey(t, model, "n")
+	if manualCmd != nil || manual.SelectedTrack.Track.VideoId != "b" {
+		t.Fatalf("manual next at end should be a no-op, got track=%q cmd=%v", manual.SelectedTrack.Track.VideoId, manualCmd)
+	}
+
+	model.SyncQueueList()
+	for _, item := range model.QueueList.Items() {
+		if section, ok := item.(types.HomePageSectionItem); ok {
+			t.Fatalf("unexpected section %q once context is exhausted", section.SectionTitle)
+		}
+	}
+}
+
+func TestRepeatAll_WrapsAndReshufflesWithoutBackToBack(t *testing.T) {
+	t.Parallel()
+
+	plain := newModeTestModel(1, "a", "b")
+	plain.RepeatMode = RepeatAll
+	if next := plain.peekNextTrack(); next == nil || next.Track.VideoId != "a" {
+		t.Fatalf("peekNextTrack wrap = %v, want a", next)
+	}
+	wrapped, _ := pressKey(t, plain, "n")
+	wrapped.cancelPlaybackForTest()
+	if wrapped.SelectedTrack.Track.VideoId != "a" || wrapped.PlaylistContextIndex != 0 {
+		t.Fatalf("wrap = track %q idx %d, want a/0", wrapped.SelectedTrack.Track.VideoId, wrapped.PlaylistContextIndex)
+	}
+
+	shuffled := newModeTestModel(2, "a", "b", "c")
+	shuffled.RepeatMode = RepeatAll
+	shuffled.ShuffleEnabled = true
+	// reverse shuffle puts the finishing track "c" first; it must be swapped away.
+	wrappedShuffled, _ := pressKey(t, shuffled, "n")
+	wrappedShuffled.cancelPlaybackForTest()
+	if wrappedShuffled.SelectedTrack.Track.VideoId == "c" {
+		t.Fatal("finishing track must not repeat back-to-back after reshuffle")
+	}
+	if got := wrappedShuffled.PlaybackContext[0].Track.VideoId; got == "c" {
+		t.Fatalf("reshuffled context starts with finishing track: %v", contextIDs(wrappedShuffled.PlaybackContext))
+	}
+}
+
+func TestPlaybackModeIndicator(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		shuffle bool
+		repeat  RepeatMode
+		want    string
+	}{
+		{false, RepeatOff, ""},
+		{true, RepeatOff, "🔀"},
+		{false, RepeatAll, "🔁"},
+		{false, RepeatOne, "🔂"},
+		{true, RepeatOne, "🔀 🔂"},
+	}
+	for _, tc := range cases {
+		if got := formatPlaybackModeIndicator(tc.shuffle, tc.repeat); got != tc.want {
+			t.Errorf("formatPlaybackModeIndicator(%v, %v) = %q, want %q", tc.shuffle, tc.repeat, got, tc.want)
+		}
+	}
+}
+
+func TestRenderNowPlayingAndControls_ShowPlaybackModes(t *testing.T) {
+	t.Parallel()
+
+	model := newModeTestModel(0, "a", "b")
+	model.Width = 80
+	if out := renderNowPlaying(&model, 10*time.Second, 100*time.Second); containsAny(out, "🔀", "🔁", "🔂") {
+		t.Fatalf("expected no mode icons when off, got %q", out)
+	}
+
+	model.ShuffleEnabled = true
+	model.RepeatMode = RepeatOne
+	out := renderNowPlaying(&model, 10*time.Second, 100*time.Second)
+	if !containsAny(out, "🔀") || !containsAny(out, "🔂") {
+		t.Fatalf("expected shuffle and repeat-one icons, got %q", out)
+	}
+
+	controls := renderPlayerControls(&model)
+	if !containsAny(controls, "(s)") || !containsAny(controls, "(r)") {
+		t.Fatalf("expected (s) and (r) hints in controls, got %q", controls)
+	}
+}
+
+func containsAny(haystack string, needles ...string) bool {
+	for _, needle := range needles {
+		if strings.Contains(haystack, needle) {
+			return true
+		}
+	}
+	return false
+}

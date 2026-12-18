@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -760,7 +761,14 @@ func (m Model) handleWatchPlaylistItemsMessage(msg types.WatchPlaylistItemsMsg) 
 		if song.VideoId == currentlyPlayingTrackID {
 			continue
 		}
-		m.PlaybackContext = append(m.PlaybackContext, &types.PlaylistTrackObject{Track: song})
+		track := &types.PlaylistTrackObject{Track: song}
+		m.PlaybackContext = append(m.PlaybackContext, track)
+		if m.originalPlaybackContext != nil {
+			m.originalPlaybackContext = append(m.originalPlaybackContext, track)
+		}
+	}
+	if m.ShuffleEnabled && len(m.PlaybackContext) > 1 {
+		m.applyShuffleToPlaybackContext(m.currentContextIndex())
 	}
 	m.PlaybackContextName = ""
 	m.PlaybackContextKind = PlaybackContextDefault
@@ -916,7 +924,7 @@ func (m Model) handlePlaybackMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		totalDurationInSeconds := m.SelectedTrack.Track.DurationSeconds
 		if !m.SelectedTrack.IsLive && totalDurationInSeconds > 0 && (float64(totalDurationInSeconds)-m.PlayedSeconds) < 1 {
-			model, cmd := m.handleMusicChange(true)
+			model, cmd := m.handleTrackEnded()
 			m = model
 			return m, cmd
 		}
@@ -1025,7 +1033,7 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (Model, tea.Cmd) {
 		return m.handleSearchFocusKey()
 	case "esc", "escape":
 		return m.handleEscapeKey()
-	case "a", "r", "ctrl+l", "l", " ", "b", "n", "+", "=", "-", "m", keyLeft, keyRight, "shift+left", "shift+right", "ctrl+q", "q", keyCtrlC:
+	case "a", "r", "s", "ctrl+l", "l", " ", "b", "n", "+", "=", "-", "m", keyLeft, keyRight, "shift+left", "shift+right", "ctrl+q", "q", keyCtrlC:
 		return m.handleActionKey(key)
 	case keyTab:
 		return changeFocusMode(&m, false)
@@ -1103,7 +1111,12 @@ func (m Model) handleActionKey(key string) (Model, tea.Cmd) {
 	case "a":
 		return m.addMusicToQueue()
 	case "r":
-		return m.removeTrackFromQueue()
+		if m.FocusedOn == QueueList {
+			return m.removeTrackFromQueue()
+		}
+		return m.cycleRepeatMode()
+	case "s":
+		return m.toggleShuffle()
 	case "ctrl+l":
 		if m.MainViewMode == LyricsMode {
 			m.MainViewMode = NormalMode
@@ -1208,11 +1221,14 @@ func (m *Model) removeTrackFromQueue() (Model, tea.Cmd) {
 				}
 			}
 			if itemIndex != -1 && itemIndex < len(m.PlaybackContext) {
-				itemsToKeep := m.PlaybackContext[:itemIndex]
-				if itemIndex+1 < len(m.PlaybackContext) {
-					itemsToKeep = append(itemsToKeep, m.PlaybackContext[itemIndex+1:]...)
+				removed := m.PlaybackContext[itemIndex]
+				m.originalPlaybackContext = slices.DeleteFunc(m.originalPlaybackContext, func(track *types.PlaylistTrackObject) bool {
+					return track == removed
+				})
+				m.PlaybackContext = slices.Delete(slices.Clone(m.PlaybackContext), itemIndex, itemIndex+1)
+				if itemIndex < m.PlaylistContextIndex {
+					m.PlaylistContextIndex--
 				}
-				m.PlaybackContext = itemsToKeep
 				cmd = m.SyncQueueList()
 			}
 		}
@@ -1675,6 +1691,9 @@ func (m *Model) updateLyricsView() {
 }
 
 func (m Model) peekNextTrack() *types.PlaylistTrackObject {
+	if m.RepeatMode == RepeatOne {
+		return nil
+	}
 	if m.Queue != nil && m.Queue.Len() > 0 {
 		return m.Queue.Current()
 	}
@@ -1685,9 +1704,15 @@ func (m Model) peekNextTrack() *types.PlaylistTrackObject {
 			m.SelectedTrack != nil && m.SelectedTrack.Track != nil &&
 			m.PlaybackContext[idx].Track != nil &&
 			m.SelectedTrack.Track.VideoId == m.PlaybackContext[idx].Track.VideoId {
-			idx = (idx + 1) % len(m.PlaybackContext)
+			idx++
 		}
-		if idx >= 0 && idx < len(m.PlaybackContext) {
+		if idx >= len(m.PlaybackContext) {
+			if m.RepeatMode != RepeatAll || m.ShuffleEnabled {
+				return nil
+			}
+			idx = 0
+		}
+		if idx >= 0 {
 			return m.PlaybackContext[idx]
 		}
 	}
@@ -1697,10 +1722,63 @@ func (m Model) peekNextTrack() *types.PlaylistTrackObject {
 		if nextIdx < len(m.PlayHistory) {
 			return m.PlayHistory[nextIdx]
 		}
-		return m.PlayHistory[0]
+		if m.RepeatMode == RepeatAll {
+			return m.PlayHistory[0]
+		}
 	}
 
 	return nil
+}
+
+func (m *Model) currentContextIndex() int {
+	if m.SelectedTrack == nil || m.SelectedTrack.Track == nil {
+		return -1
+	}
+	videoID := m.SelectedTrack.Track.VideoId
+	if idx := m.PlaylistContextIndex; idx >= 0 && idx < len(m.PlaybackContext) &&
+		m.PlaybackContext[idx] != nil && m.PlaybackContext[idx].Track != nil && m.PlaybackContext[idx].Track.VideoId == videoID {
+		return idx
+	}
+	for idx, track := range m.PlaybackContext {
+		if track != nil && track.Track != nil && track.Track.VideoId == videoID {
+			return idx
+		}
+	}
+	return -1
+}
+
+func (m Model) toggleShuffle() (Model, tea.Cmd) {
+	if m.FocusedOn == SearchBar {
+		return m, nil
+	}
+	m.ShuffleEnabled = !m.ShuffleEnabled
+	label := "Shuffle: Off"
+	if m.ShuffleEnabled {
+		label = "Shuffle: On"
+		m.applyShuffleToPlaybackContext(m.currentContextIndex())
+	} else {
+		m.restorePlaybackContextOrder()
+	}
+	return m, tea.Batch(m.SyncQueueList(), m.Alert.NewAlertCmd(bubbleup.InfoKey, label))
+}
+
+func (m Model) cycleRepeatMode() (Model, tea.Cmd) {
+	if m.FocusedOn == SearchBar {
+		return m, nil
+	}
+	var label string
+	switch m.RepeatMode {
+	case RepeatOff:
+		m.RepeatMode = RepeatAll
+		label = "Repeat: All"
+	case RepeatAll:
+		m.RepeatMode = RepeatOne
+		label = "Repeat: One"
+	default:
+		m.RepeatMode = RepeatOff
+		label = "Repeat: Off"
+	}
+	return m, tea.Batch(m.SyncQueueList(), m.Alert.NewAlertCmd(bubbleup.InfoKey, label))
 }
 
 func (m Model) adjustVolume(delta int) (Model, tea.Cmd) {
@@ -1873,36 +1951,86 @@ func (m Model) seekTrack(deltaSeconds float64) (Model, tea.Cmd) {
 }
 
 func (m Model) handleMusicChange(isForward bool) (Model, tea.Cmd) {
+	return m.advanceTrack(isForward, false)
+}
+
+func (m *Model) stopFinishedPlayback() {
+	if m.playbackCancel != nil {
+		m.playbackCancel()
+		m.playbackCancel = nil
+	}
+	if m.PlayerProcess != nil {
+		if err := m.PlayerProcess.Close(); err != nil {
+			slog.Error(err.Error())
+		}
+		m.PlayerProcess = nil
+	}
+	m.playbackPending = false
+	m.pendingPausedState = nil
+	m.hasPendingSeek = false
+	m.pendingSeekTarget = 0
+	m.isPaused = true
+	m.PlayedSeconds = 0
+	m.confirmedPlayedSeconds = 0
+	m.setMPRISPosition(0)
+	m.setMPRISPlaybackStatus(mprisStatusPaused)
+}
+
+func (m Model) handleTrackEnded() (Model, tea.Cmd) {
+	if m.RepeatMode == RepeatOne && m.SelectedTrack != nil && m.SelectedTrack.Track != nil {
+		track := m.SelectedTrack.PlaylistTrackObject
+		m.PendingLofiStation = ""
+		m.PlayedSeconds = 0
+		return m.PlaySelectedMusic(track)
+	}
+	return m.advanceTrack(true, true)
+}
+
+func (m *Model) nextForwardTrack() (track *types.PlaylistTrackObject, fromHistory bool) {
+	switch {
+	case m.Queue != nil && m.Queue.Len() > 0:
+		return m.Queue.PopFirst(), false
+	case len(m.PlaybackContext) > 0:
+		idx := m.PlaylistContextIndex
+		if idx >= 0 && idx < len(m.PlaybackContext) &&
+			m.SelectedTrack != nil && m.SelectedTrack.Track != nil &&
+			m.PlaybackContext[idx].Track != nil &&
+			m.SelectedTrack.Track.VideoId == m.PlaybackContext[idx].Track.VideoId {
+			idx++
+		}
+		if idx >= len(m.PlaybackContext) {
+			if m.RepeatMode != RepeatAll {
+				return nil, false
+			}
+			if m.ShuffleEnabled && len(m.PlaybackContext) > 1 {
+				m.reshufflePlaybackContextForWrap()
+			}
+			idx = 0
+		}
+		if idx >= 0 {
+			m.PlaylistContextIndex = idx
+			return m.PlaybackContext[idx], false
+		}
+	case len(m.PlayHistory) > 0:
+		switch {
+		case m.PlayHistoryIndex < len(m.PlayHistory)-1:
+			m.PlayHistoryIndex++
+		case m.RepeatMode == RepeatAll:
+			m.PlayHistoryIndex = 0
+		default:
+			return nil, true
+		}
+		return m.PlayHistory[m.PlayHistoryIndex], true
+	}
+	return nil, false
+}
+
+func (m Model) advanceTrack(isForward, autoAdvance bool) (Model, tea.Cmd) {
 	var track *types.PlaylistTrackObject
-	fromHistory := false
 
 	if isForward {
-		switch {
-		case m.Queue != nil && m.Queue.Len() > 0:
-			track = m.Queue.PopFirst()
-		case len(m.PlaybackContext) > 0:
-			idx := m.PlaylistContextIndex
-			if idx >= 0 && idx < len(m.PlaybackContext) &&
-				m.SelectedTrack != nil && m.SelectedTrack.Track != nil &&
-				m.PlaybackContext[idx].Track != nil &&
-				m.SelectedTrack.Track.VideoId == m.PlaybackContext[idx].Track.VideoId {
-				idx = (idx + 1) % len(m.PlaybackContext)
-			}
-			if idx >= 0 && idx < len(m.PlaybackContext) {
-				track = m.PlaybackContext[idx]
-				m.PlaylistContextIndex = idx
-			}
-		case len(m.PlayHistory) > 0:
-			fromHistory = true
-			if m.PlayHistoryIndex < len(m.PlayHistory)-1 {
-				m.PlayHistoryIndex++
-				track = m.PlayHistory[m.PlayHistoryIndex]
-			} else {
-				m.PlayHistoryIndex = 0
-				track = m.PlayHistory[m.PlayHistoryIndex]
-			}
-		}
-
+		var fromHistory bool
+		track, fromHistory = m.nextForwardTrack()
 		if !fromHistory && track != nil {
 			appendToPlayHistory(&m, track)
 			m.PlayHistoryIndex = len(m.PlayHistory) - 1
@@ -1914,6 +2042,11 @@ func (m Model) handleMusicChange(isForward bool) (Model, tea.Cmd) {
 			m.PlayHistoryIndex--
 		}
 		track = m.PlayHistory[m.PlayHistoryIndex]
+	}
+
+	if track == nil && autoAdvance {
+		m.stopFinishedPlayback()
+		return m, nil
 	}
 
 	if track != nil {
@@ -2232,6 +2365,7 @@ func appendToPlayHistory(model *Model, track *types.PlaylistTrackObject) {
 
 func (m Model) playStandaloneTrack(track types.PlaylistTrackObject) (Model, tea.Cmd) {
 	m.PlaybackContext = nil
+	m.originalPlaybackContext = nil
 	m.PlaybackContextName = ""
 	m.PlaybackContextKind = PlaybackContextDefault
 	m.PlaylistContextIndex = 0

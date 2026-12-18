@@ -373,6 +373,11 @@ func renderNowPlaying(model *Model, currentPosition, totalDuration time.Duration
 	)
 	artistInfo := dimStyle.Render(fmt.Sprintf(" — %s", artistName))
 	volumeInfo := dimStyle.Render("  " + formatVolumeIndicator(model.currentVolume(), model.IsMuted))
+	var modeInfo string
+	if indicator := formatPlaybackModeIndicator(model.ShuffleEnabled, model.RepeatMode); indicator != "" {
+		modeInfo = lipgloss.NewStyle().Foreground(accentColor).Render("  " + indicator)
+	}
+	volumeInfo += modeInfo
 	if selectedTrack.IsLive {
 		filled := lipgloss.NewStyle().Foreground(progressFilled).Render(strings.Repeat("━", max(barWidth, 0)))
 		liveBadge := lipgloss.NewStyle().Foreground(lipgloss.Color("#F87171")).Bold(true).Render("  ● LIVE")
@@ -412,6 +417,21 @@ func renderNowPlaying(model *Model, currentPosition, totalDuration time.Duration
 		volumeInfo,
 		filled, empty,
 	)
+}
+
+func formatPlaybackModeIndicator(shuffle bool, repeat RepeatMode) string {
+	var parts []string
+	if shuffle {
+		parts = append(parts, "🔀")
+	}
+	switch repeat {
+	case RepeatAll:
+		parts = append(parts, "🔁")
+	case RepeatOne:
+		parts = append(parts, "🔂")
+	case RepeatOff:
+	}
+	return strings.Join(parts, " ")
 }
 
 func formatVolumeIndicator(volume int, muted bool) string {
@@ -518,6 +538,8 @@ func renderPlayerControls(model *Model) string {
 			key.Render("⇄")+label.Render(" seek")+dimmerStyle.Render("(←/→)"),
 			key.Render("🔊")+label.Render(" vol")+dimmerStyle.Render("(+/-)"),
 			key.Render("🔇")+label.Render(" mute")+dimmerStyle.Render("(m)"),
+			key.Render("🔀")+label.Render(" shuffle")+dimmerStyle.Render("(s)"),
+			key.Render("🔁")+label.Render(" repeat")+dimmerStyle.Render("(r)"),
 			key.Render("♥")+label.Render(" like")+dimmerStyle.Render("(l)"),
 		)
 		if hasTrack {
