@@ -696,6 +696,62 @@ func TestUpdate_PlayerActions(t *testing.T) {
 	}
 }
 
+func TestUpdate_GlobalPlayPause(t *testing.T) {
+	t.Parallel()
+
+	for _, focus := range []FocusedOn{SideView, MainView, QueueList, Player} {
+		t.Run("toggles play/pause from "+string(focus), func(t *testing.T) {
+			t.Parallel()
+
+			model := newTestModel()
+			model.FocusedOn = focus
+			player, playCalls, pauseCalls := newTestPlayerWithControls(true)
+			model.PlayerProcess = player
+			model.SelectedTrack = &SelectedTrack{
+				PlaylistTrackObject: types.PlaylistTrackObject{
+					Track: &musicpb.Song{VideoId: testVideoID1, Title: testSongTitle},
+				},
+			}
+
+			res, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{' '}})
+			paused := res.(Model)
+			if *pauseCalls != 1 || !paused.isPaused {
+				t.Fatalf("expected pause from %s: pauseCalls=%d isPaused=%v", focus, *pauseCalls, paused.isPaused)
+			}
+
+			res, _ = paused.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{' '}})
+			playing := res.(Model)
+			if *playCalls != 1 || playing.isPaused {
+				t.Fatalf("expected resume from %s: playCalls=%d isPaused=%v", focus, *playCalls, playing.isPaused)
+			}
+		})
+	}
+
+	t.Run("ignored when SearchBar is focused", func(t *testing.T) {
+		t.Parallel()
+
+		model := newTestModel()
+		model.FocusedOn = SearchBar
+		model.Search.Focus()
+		player, _, pauseCalls := newTestPlayerWithControls(true)
+		model.PlayerProcess = player
+		model.SelectedTrack = &SelectedTrack{
+			PlaylistTrackObject: types.PlaylistTrackObject{
+				Track: &musicpb.Song{VideoId: testVideoID1, Title: testSongTitle},
+			},
+		}
+
+		res, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{' '}})
+		updated := res.(Model)
+		if *pauseCalls != 0 || updated.isPaused {
+			t.Fatalf("expected Space ignored in SearchBar: pauseCalls=%d isPaused=%v", *pauseCalls, updated.isPaused)
+		}
+		if updated.Search.Value() != " " {
+			t.Fatalf("expected Space typed into SearchBar, got %q", updated.Search.Value())
+		}
+	})
+}
+
 func TestUpdate_SearchBar_FocusSubmitCancel(t *testing.T) {
 	model := newTestModel()
 	model.FocusedOn = MainView

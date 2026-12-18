@@ -1128,7 +1128,7 @@ func (m Model) handleActionKey(key string) (Model, tea.Cmd) {
 	case "l":
 		return m.handleLikeTrack()
 	case " ":
-		if m.FocusedOn != Player {
+		if m.FocusedOn == SearchBar {
 			return m, nil
 		}
 		return m.HandleMusicPausePlay()

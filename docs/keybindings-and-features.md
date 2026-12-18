@@ -68,7 +68,7 @@ Install both using your OS package manager:
 
 | Key | Context | Action |
 | --- | --- | --- |
-| `Space` | Player Focused | Play / Pause current track |
+| `Space` | Global (Non-Input) | Play / Pause current track |
 | `n` | Player Focused | Skip to next track (Queue &rarr; Context &rarr; History) |
 | `b` | Player Focused | Skip to previous track from history |
 | `+` / `=` | Global (Non-Input) | Increase playback volume by 5% (unmutes if muted) |
