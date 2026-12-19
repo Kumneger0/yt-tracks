@@ -590,6 +590,27 @@ func (m Model) handleSearchResultMessage(msg types.SearchResultMsg) (tea.Model, 
 	return m, nil
 }
 
+const homePageRegionNotice = "YouTube Music may not be available in your region.\n\nIf you're in an unsupported country, connect a VPN\nand select Home in the sidebar to retry.\n\nTip: Lofi Stream still works without a VPN."
+
+func formatHomePageError(err error) string {
+	lower := strings.ToLower(err.Error())
+	for _, marker := range []string{
+		"not available in your country",
+		"not available in your region",
+		"unsupported country",
+		"unsupported region",
+		"not supported in your country",
+		"not supported in your region",
+		"geo-restricted",
+		"geo restricted",
+	} {
+		if strings.Contains(lower, marker) {
+			return homePageRegionNotice
+		}
+	}
+	return formatUserError(err)
+}
+
 func (m Model) handleHomePageResponseMessage(msg types.HomePageResponseMsg) (tea.Model, tea.Cmd) {
 	var alertCmd tea.Cmd
 	m.IsSearchLoading = false
@@ -598,18 +619,27 @@ func (m Model) handleHomePageResponseMessage(msg types.HomePageResponseMsg) (tea
 			return m, nil
 		}
 		slog.Error(msg.Err.Error())
+		m.HomePageNotice = formatHomePageError(msg.Err)
+		m.MainViewMode = HomePageMode
 		alertCmd = m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
 		return m, alertCmd
 	}
 	m.HomePageData = msg.Response
 	var items []list.Item
-	for i, section := range msg.Response.Sections {
-		if strings.TrimSpace(section.Title) != "" {
-			items = append(items, types.HomePageSectionItem{
-				SectionTitle: section.Title,
-				Index:        i,
-			})
+	if msg.Response != nil {
+		for i, section := range msg.Response.Sections {
+			if strings.TrimSpace(section.Title) != "" {
+				items = append(items, types.HomePageSectionItem{
+					SectionTitle: section.Title,
+					Index:        i,
+				})
+			}
 		}
+	}
+	if len(items) == 0 {
+		m.HomePageNotice = homePageRegionNotice
+	} else {
+		m.HomePageNotice = ""
 	}
 
 	dims := CalculateLayoutDimensions(&m)
