@@ -519,6 +519,7 @@ func renderPlayerControls(model *Model) string {
 			hint("ctrl+t", "new playlist"),
 			hint("tab", "main"),
 			hint("ctrl+k", "search"),
+			hint("?", "help"),
 			hint("q", "quit"),
 		)
 	case MainView:
@@ -529,6 +530,7 @@ func renderPlayerControls(model *Model) string {
 				hint("ctrl+l", "close"),
 				hint("tab", "queue"),
 				hint("ctrl+k", "search"),
+				hint("?", "help"),
 				hint("q", "quit"),
 			)
 		} else {
@@ -543,6 +545,7 @@ func renderPlayerControls(model *Model) string {
 			parts = append(parts,
 				hint("tab", "queue"),
 				hint("ctrl+k", "search"),
+				hint("?", "help"),
 				hint("q", "quit"),
 			)
 		}
@@ -558,6 +561,7 @@ func renderPlayerControls(model *Model) string {
 			hint("r", "remove"),
 			hint("ctrl+q", "related"),
 			hint("tab", "player"),
+			hint("?", "help"),
 			hint("q", "quit"),
 		)
 	case Player:
@@ -569,6 +573,7 @@ func renderPlayerControls(model *Model) string {
 			hint("m", "mute"),
 			hint("s", "shuffle"),
 			hint("r", "repeat"),
+			hint("?", "help"),
 			hint("l", "like"),
 			hint("ctrl+l", "lyrics"),
 		)
@@ -584,6 +589,7 @@ func renderPlayerControls(model *Model) string {
 		parts = append(parts,
 			hint("space", playPauseLabel),
 			hint("ctrl+k", "search"),
+			hint("?", "help"),
 			hint("q", "quit"),
 		)
 	}

@@ -223,6 +223,17 @@ func (m *ForegroundModel) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 
+	if m.ActiveModal == types.ModalTypeHelp {
+		switch msg.String() {
+		case "?", "q":
+			m.ActiveModal = types.ModalTypeNone
+			return m, func() tea.Msg {
+				return types.CloseModalMsg{ModalType: types.ModalTypeHelp}
+			}
+		}
+		return m, nil
+	}
+
 	if m.ActiveModal == types.ModalTypeCreatePlaylist {
 		switch msg.String() {
 		case "tab", "down":
@@ -392,6 +403,8 @@ func (m *ForegroundModel) View() string {
 		return m.renderPlaylistManagementModal()
 	case types.ModalTypeDuplicateConfirm:
 		return m.renderDuplicateConfirmModal()
+	case types.ModalTypeHelp:
+		return m.renderHelpModal()
 	default:
 		return ""
 	}
@@ -698,4 +711,58 @@ func (m *ForegroundModel) renderDuplicateConfirmModal() string {
 		Padding(1, 2).
 		Background(lipgloss.Color("#18181B")).
 		Render(body)
+}
+
+func (m *ForegroundModel) renderHelpModal() string {
+	modalWidth := 62
+	accentStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#7D56F4")).Bold(true)
+	sectionStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#E4E4E7")).Bold(true)
+	keyStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#7D56F4")).Bold(true).Width(18)
+	descStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#A1A1AA"))
+	dimStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#71717A"))
+
+	row := func(keys, desc string) string {
+		return keyStyle.Render(keys) + descStyle.Render(desc)
+	}
+
+	sections := []string{
+		accentStyle.Render("Keyboard Shortcuts [?]"),
+		"",
+		sectionStyle.Render("Navigation & Focus"),
+		row("Tab / Shift+Tab", "Cycle focus between panes"),
+		row("Ctrl+k", "Focus search bar"),
+		row("j/k or ↑/↓", "Move in list / scroll lyrics"),
+		row("Enter", "Play track / open item"),
+		row("Esc", "Blur search / Home sections / close modal"),
+		"",
+		sectionStyle.Render("Playback"),
+		row("Space", "Play / Pause (global outside search)"),
+		row("n / b", "Next / Previous track (player focused)"),
+		row("← / →", "Seek backward / forward 10s"),
+		row("Shift+← / →", "Seek backward / forward 30s"),
+		row("+ / = / -", "Volume up / down by 5%"),
+		row("m", "Mute / Unmute"),
+		row("s", "Toggle shuffle"),
+		row("r", "Cycle repeat (Off → All → One)"),
+		row("l", "Like / Unlike current track"),
+		row("Ctrl+l", "Toggle synced lyrics"),
+		"",
+		sectionStyle.Render("Queue & Playlists"),
+		row("a", "Add selected track to queue"),
+		row("r", "Remove track (queue list focused)"),
+		row("Ctrl+q", "Toggle Queue / Related column"),
+		row("Ctrl+t", "Create new playlist"),
+		row("Ctrl+p", "Manage playlists for track"),
+		row("? / q / Ctrl+c", "Toggle help / Quit"),
+		"",
+		dimStyle.Render("Press Esc, ?, or q to close"),
+	}
+
+	return lipgloss.NewStyle().
+		Width(modalWidth).
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color("#7D56F4")).
+		Padding(1, 2).
+		Background(lipgloss.Color("#18181B")).
+		Render(strings.Join(sections, "\n"))
 }

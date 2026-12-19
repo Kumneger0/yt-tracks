@@ -752,6 +752,34 @@ func TestUpdate_GlobalPlayPause(t *testing.T) {
 	})
 }
 
+func TestUpdate_HelpModalKey(t *testing.T) {
+	t.Parallel()
+
+	model := newTestModel()
+	model.FocusedOn = Player
+	_, cmd := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'?'}})
+	if cmd == nil {
+		t.Fatal("expected OpenModalMsg cmd when pressing ?")
+	}
+	msg, ok := cmd().(types.OpenModalMsg)
+	if !ok || msg.ModalType != types.ModalTypeHelp {
+		t.Fatalf("expected OpenModalMsg{ModalTypeHelp}, got %#v", msg)
+	}
+
+	searchModel := newTestModel()
+	searchModel.FocusedOn = SearchBar
+	searchModel.Search.Focus()
+	res, searchCmd := searchModel.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'?'}})
+	if searchCmd != nil {
+		if m, isOpen := searchCmd().(types.OpenModalMsg); isOpen && m.ModalType == types.ModalTypeHelp {
+			t.Fatal("expected ? not to open help modal while SearchBar is focused")
+		}
+	}
+	if res.(Model).Search.Value() != "?" {
+		t.Fatalf("expected ? typed into SearchBar, got %q", res.(Model).Search.Value())
+	}
+}
+
 func TestUpdate_SearchBar_FocusSubmitCancel(t *testing.T) {
 	model := newTestModel()
 	model.FocusedOn = MainView

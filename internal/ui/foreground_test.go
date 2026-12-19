@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -140,5 +141,41 @@ func TestForegroundModel_DuplicateConfirmModal(t *testing.T) {
 	foreground = model.(*ForegroundModel)
 	if foreground.ConfirmDuplicateIndex != 1 {
 		t.Fatalf("expected ConfirmDuplicateIndex to be 1 (No), got %d", foreground.ConfirmDuplicateIndex)
+	}
+}
+
+func TestForegroundModel_HelpModal(t *testing.T) {
+	foreground := NewForegroundModel()
+
+	model, _ := foreground.Update(types.OpenModalMsg{ModalType: types.ModalTypeHelp})
+	foreground = model.(*ForegroundModel)
+	if foreground.ActiveModal != types.ModalTypeHelp {
+		t.Fatalf("expected ModalTypeHelp, got %v", foreground.ActiveModal)
+	}
+
+	view := foreground.View()
+	if !strings.Contains(view, "Keyboard Shortcuts") || !strings.Contains(view, "Space") || !strings.Contains(view, "Ctrl+t") {
+		t.Fatalf("expected shortcuts content in help modal, got %q", view)
+	}
+
+	for _, closeKey := range []tea.KeyMsg{
+		{Type: tea.KeyRunes, Runes: []rune{'?'}},
+		{Type: tea.KeyRunes, Runes: []rune{'q'}},
+		{Type: tea.KeyEsc},
+	} {
+		model, _ = foreground.Update(types.OpenModalMsg{ModalType: types.ModalTypeHelp})
+		foreground = model.(*ForegroundModel)
+		model, cmd := foreground.Update(closeKey)
+		foreground = model.(*ForegroundModel)
+		if foreground.ActiveModal != types.ModalTypeNone {
+			t.Fatalf("expected help modal closed on %q, got %v", closeKey.String(), foreground.ActiveModal)
+		}
+		if cmd == nil {
+			t.Fatalf("expected CloseModalMsg cmd on %q", closeKey.String())
+		}
+		msg, ok := cmd().(types.CloseModalMsg)
+		if !ok || msg.ModalType != types.ModalTypeHelp {
+			t.Fatalf("expected CloseModalMsg{ModalTypeHelp}, got %#v", msg)
+		}
 	}
 }

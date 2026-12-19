@@ -52,6 +52,7 @@ Install both using your OS package manager:
 | `k` / `Up` | List / Lyrics | Navigate list item up / Scroll lyrics up |
 | `Enter` | Main View | Play selected track or open album / playlist / section |
 | `Esc` | Search / Home / Modals | Unfocus search bar (returns focus to sidebar), return to main Home sections view, or close active modal |
+| `?` | Global (Non-Input) | Toggle keyboard shortcuts help overlay |
 
 ### Queue, Playlist & Track Management
 
