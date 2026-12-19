@@ -158,6 +158,7 @@ type Model struct {
 	CoreDepsPath             *youtube.CoreDepsPath
 	HomePageData             *musicpb.GetHomePageResponse
 	HomePageList             list.Model
+	HomePageNotice           string
 	HomePageViewMode         HomePageViewMode
 	RelatedList              list.Model
 	RightColumnMode          RightColumnMode
@@ -286,8 +287,18 @@ func (m Model) View() string {
 			lipgloss.JoinVertical(lipgloss.Top, searchBar, breadcrumb, lyricsHeader, lyricsPadded),
 		)
 	case m.MainViewMode == HomePageMode:
+		homeContent := lipgloss.NewStyle().Padding(1, 0, 0, 0).Render(m.HomePageList.View())
+		if len(m.HomePageList.Items()) == 0 && m.HomePageNotice != "" {
+			notice := lipgloss.NewStyle().
+				Width(max(dimensions.MainWidth-4, 10)).
+				Height(max(dimensions.ContentHeight-6, 4)).
+				Align(lipgloss.Center, lipgloss.Center).
+				Foreground(textSecondary).
+				Render(m.HomePageNotice)
+			homeContent = lipgloss.NewStyle().Padding(1, 2).Render(notice)
+		}
 		mainView = getStyle(&m, dimensions.ContentHeight, dimensions.MainWidth, MainView).Render(
-			lipgloss.JoinVertical(lipgloss.Top, searchBar, breadcrumb, lipgloss.NewStyle().Padding(1, 0, 0, 0).Render(m.HomePageList.View())),
+			lipgloss.JoinVertical(lipgloss.Top, searchBar, breadcrumb, homeContent),
 		)
 	default:
 		mainView = getStyle(&m, dimensions.ContentHeight, dimensions.MainWidth, MainView).

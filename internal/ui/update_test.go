@@ -357,6 +357,51 @@ func TestUpdate_HomePageResponseMsg_Error(t *testing.T) {
 	if cmd == nil {
 		t.Error("cmd should not be nil (alert batch)")
 	}
+	if updated.HomePageNotice == "" {
+		t.Error("expected HomePageNotice to be populated on error")
+	}
+}
+
+func TestUpdate_HomePageResponseMsg_EmptyAndRegionNotice(t *testing.T) {
+	t.Parallel()
+
+	t.Run("empty sections show VPN notice in Home view and clear on retry", func(t *testing.T) {
+		t.Parallel()
+		model := newTestModel()
+		model.IsSearchLoading = true
+
+		res, _ := model.Update(types.HomePageResponseMsg{Response: &musicpb.GetHomePageResponse{}})
+		updated := res.(Model)
+		if updated.HomePageNotice != homePageRegionNotice {
+			t.Fatalf("HomePageNotice = %q, want %q", updated.HomePageNotice, homePageRegionNotice)
+		}
+		if view := updated.View(); !strings.Contains(view, "not be available in your region") {
+			t.Fatalf("expected region notice in View(), got %q", view)
+		}
+
+		res, _ = updated.Update(types.HomePageResponseMsg{
+			Response: &musicpb.GetHomePageResponse{
+				Sections: []*musicpb.HomePageSection{{Title: "Quick picks"}},
+			},
+		})
+		retried := res.(Model)
+		if retried.HomePageNotice != "" {
+			t.Fatalf("expected HomePageNotice cleared after non-empty response, got %q", retried.HomePageNotice)
+		}
+	})
+
+	t.Run("region error shows VPN notice", func(t *testing.T) {
+		t.Parallel()
+		model := newTestModel()
+		res, cmd := model.Update(types.HomePageResponseMsg{Err: errors.New("YouTube Music is not available in your country")})
+		updated := res.(Model)
+		if cmd == nil {
+			t.Fatal("expected alert cmd on region error")
+		}
+		if updated.HomePageNotice != homePageRegionNotice {
+			t.Fatalf("HomePageNotice = %q, want %q", updated.HomePageNotice, homePageRegionNotice)
+		}
+	})
 }
 
 func TestUpdate_LyricsMsg_NoLyrics(t *testing.T) {
