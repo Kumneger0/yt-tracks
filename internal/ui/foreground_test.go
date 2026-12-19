@@ -179,3 +179,44 @@ func TestForegroundModel_HelpModal(t *testing.T) {
 		}
 	}
 }
+
+func TestForegroundModel_HelpModalFitsAndScrollsInSmallTerminal(t *testing.T) {
+	foreground := NewForegroundModel()
+	model, _ := foreground.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	foreground = model.(*ForegroundModel)
+
+	model, _ = foreground.Update(types.OpenModalMsg{ModalType: types.ModalTypeHelp})
+	foreground = model.(*ForegroundModel)
+
+	view := foreground.View()
+	lines := strings.Split(view, "\n")
+	if len(lines) > 24 {
+		t.Fatalf("help modal height = %d lines, want <= 24", len(lines))
+	}
+	if !strings.Contains(view, "Keyboard Shortcuts") || !strings.Contains(view, "Navigation & Focus") {
+		t.Fatalf("expected top header and Navigation section visible at scroll 0, got %q", view)
+	}
+	if !strings.Contains(view, "scroll") {
+		t.Fatalf("expected scroll hint when help modal overflows, got %q", view)
+	}
+
+	for range 40 {
+		model, _ = foreground.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+		foreground = model.(*ForegroundModel)
+	}
+	scrolled := foreground.View()
+	if !strings.Contains(scrolled, "Toggle help / Quit") {
+		t.Fatalf("expected bottom shortcut visible after scrolling down, got %q", scrolled)
+	}
+	if foreground.HelpScrollOffset != foreground.maxHelpScrollOffset() {
+		t.Fatalf("HelpScrollOffset = %d, want clamped %d", foreground.HelpScrollOffset, foreground.maxHelpScrollOffset())
+	}
+
+	for range 40 {
+		model, _ = foreground.Update(tea.KeyMsg{Type: tea.KeyUp})
+		foreground = model.(*ForegroundModel)
+	}
+	if foreground.HelpScrollOffset != 0 {
+		t.Fatalf("HelpScrollOffset after scrolling up = %d, want 0", foreground.HelpScrollOffset)
+	}
+}

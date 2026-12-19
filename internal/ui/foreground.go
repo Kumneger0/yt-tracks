@@ -41,6 +41,7 @@ type ForegroundModel struct {
 	TargetPlaylistID      string
 	TargetPlaylistName    string
 	ConfirmDuplicateIndex int
+	HelpScrollOffset      int
 }
 
 func NewForegroundModel() *ForegroundModel {
@@ -95,6 +96,9 @@ func (m *ForegroundModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.ModalType == types.ModalTypePlaylistManagement {
 			m.IsLoading = true
+		}
+		if msg.ModalType == types.ModalTypeHelp {
+			m.HelpScrollOffset = 0
 		}
 		return m, nil
 
@@ -227,8 +231,17 @@ func (m *ForegroundModel) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		switch msg.String() {
 		case "?", "q":
 			m.ActiveModal = types.ModalTypeNone
+			m.HelpScrollOffset = 0
 			return m, func() tea.Msg {
 				return types.CloseModalMsg{ModalType: types.ModalTypeHelp}
+			}
+		case "j", keyDown:
+			if maxOffset := m.maxHelpScrollOffset(); m.HelpScrollOffset < maxOffset {
+				m.HelpScrollOffset++
+			}
+		case "k", "up":
+			if m.HelpScrollOffset > 0 {
+				m.HelpScrollOffset--
 			}
 		}
 		return m, nil
@@ -713,21 +726,16 @@ func (m *ForegroundModel) renderDuplicateConfirmModal() string {
 		Render(body)
 }
 
-func (m *ForegroundModel) renderHelpModal() string {
-	modalWidth := 62
-	accentStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#7D56F4")).Bold(true)
+func helpModalBodyLines() []string {
 	sectionStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#E4E4E7")).Bold(true)
 	keyStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#7D56F4")).Bold(true).Width(18)
 	descStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#A1A1AA"))
-	dimStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#71717A"))
 
 	row := func(keys, desc string) string {
 		return keyStyle.Render(keys) + descStyle.Render(desc)
 	}
 
-	sections := []string{
-		accentStyle.Render("Keyboard Shortcuts [?]"),
-		"",
+	return []string{
 		sectionStyle.Render("Navigation & Focus"),
 		row("Tab / Shift+Tab", "Cycle focus between panes"),
 		row("Ctrl+k", "Focus search bar"),
@@ -754,9 +762,46 @@ func (m *ForegroundModel) renderHelpModal() string {
 		row("Ctrl+t", "Create new playlist"),
 		row("Ctrl+p", "Manage playlists for track"),
 		row("? / q / Ctrl+c", "Toggle help / Quit"),
-		"",
-		dimStyle.Render("Press Esc, ?, or q to close"),
 	}
+}
+
+func (m *ForegroundModel) helpVisibleBodyCount(totalBody int) int {
+	if m.Height <= 0 {
+		return totalBody
+	}
+	const chromeLines = 8
+	visible := m.Height - chromeLines
+	if visible < 1 {
+		return 1
+	}
+	return min(visible, totalBody)
+}
+
+func (m *ForegroundModel) maxHelpScrollOffset() int {
+	bodyCount := len(helpModalBodyLines())
+	visible := m.helpVisibleBodyCount(bodyCount)
+	return max(bodyCount-visible, 0)
+}
+
+func (m *ForegroundModel) renderHelpModal() string {
+	modalWidth := 64
+	accentStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#7D56F4")).Bold(true)
+	dimStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#71717A"))
+
+	body := helpModalBodyLines()
+	visible := m.helpVisibleBodyCount(len(body))
+	offset := min(max(m.HelpScrollOffset, 0), max(len(body)-visible, 0))
+	visibleBody := body[offset : offset+visible]
+
+	footer := "Press Esc, ?, or q to close"
+	if len(body) > visible {
+		footer = "j/k or ↑/↓ to scroll · Esc, ?, or q to close"
+	}
+
+	sections := make([]string, 0, len(visibleBody)+4)
+	sections = append(sections, accentStyle.Render("Keyboard Shortcuts [?]"), "")
+	sections = append(sections, visibleBody...)
+	sections = append(sections, "", dimStyle.Render(footer))
 
 	return lipgloss.NewStyle().
 		Width(modalWidth).

@@ -378,18 +378,17 @@ func renderNowPlaying(model *Model, currentPosition, totalDuration time.Duration
 		modeInfo = lipgloss.NewStyle().Foreground(accentColor).Render("  " + indicator)
 	}
 	volumeInfo += modeInfo
+	var metaLine string
 	if selectedTrack.IsLive {
 		filled := lipgloss.NewStyle().Foreground(progressFilled).Render(strings.Repeat("━", max(barWidth, 0)))
 		liveBadge := lipgloss.NewStyle().Foreground(lipgloss.Color("#F87171")).Bold(true).Render("  ● LIVE")
 		elapsedInfo := dimStyle.Render("  " + formatTime(currentPosition))
-		return fmt.Sprintf("%s%s%s%s%s\n%s\n",
-			trackInfo,
-			artistInfo,
-			liveBadge,
-			elapsedInfo,
-			volumeInfo,
-			filled,
-		)
+		metaLine = fmt.Sprintf("%s%s%s%s%s", trackInfo, artistInfo, liveBadge, elapsedInfo, volumeInfo)
+		if model.Width > 0 && model.Height > 0 {
+			dims := CalculateLayoutDimensions(&Model{Width: model.Width, Height: model.Height})
+			metaLine = lipgloss.NewStyle().MaxWidth(dims.MainWidth + (dims.SidebarWidth*2 + 4)).Render(metaLine)
+		}
+		return fmt.Sprintf("%s\n%s\n", metaLine, filled)
 	}
 
 	showHours := currentPosition >= time.Hour || totalDuration >= time.Hour
@@ -408,15 +407,12 @@ func renderNowPlaying(model *Model, currentPosition, totalDuration time.Duration
 	}
 	likeInfo := lipgloss.NewStyle().Foreground(lipgloss.Color("#F87171")).Render(likedIndicator)
 
-	return fmt.Sprintf("%s%s%s%s%s%s\n%s%s\n",
-		trackInfo,
-		artistInfo,
-		timeInfo,
-		viewInfo,
-		likeInfo,
-		volumeInfo,
-		filled, empty,
-	)
+	metaLine = fmt.Sprintf("%s%s%s%s%s%s", trackInfo, artistInfo, timeInfo, viewInfo, likeInfo, volumeInfo)
+	if model.Width > 0 && model.Height > 0 {
+		dims := CalculateLayoutDimensions(&Model{Width: model.Width, Height: model.Height})
+		metaLine = lipgloss.NewStyle().MaxWidth(dims.MainWidth + (dims.SidebarWidth*2 + 4)).Render(metaLine)
+	}
+	return fmt.Sprintf("%s\n%s%s\n", metaLine, filled, empty)
 }
 
 func formatPlaybackModeIndicator(shuffle bool, repeat RepeatMode) string {
