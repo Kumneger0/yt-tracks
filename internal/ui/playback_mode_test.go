@@ -327,10 +327,16 @@ func TestRenderNowPlayingAndControls_ShowPlaybackModes(t *testing.T) {
 func TestRenderPlayerControls_FitsSingleLineWithoutLayoutShift(t *testing.T) {
 	t.Parallel()
 
-	for _, width := range []int{60, 80, 100, 120} {
+	for _, size := range []struct{ width, height int }{
+		{60, 24},
+		{80, 24},
+		{80, 30},
+		{100, 30},
+		{120, 40},
+	} {
 		model := newModeTestModel(0, "a", "b")
-		model.Width = width
-		model.Height = 30
+		model.Width = size.width
+		model.Height = size.height
 		model.FocusedOn = Player
 
 		dims := CalculateLayoutDimensions(&model)
@@ -338,17 +344,25 @@ func TestRenderPlayerControls_FitsSingleLineWithoutLayoutShift(t *testing.T) {
 		controls := renderPlayerControls(&model)
 
 		if strings.Contains(controls, "\n") {
-			t.Fatalf("width %d: controls wrapped to multiple lines: %q", width, controls)
+			t.Fatalf("%dx%d: controls wrapped to multiple lines: %q", size.width, size.height, controls)
 		}
 		if got := len([]rune(controls)); got == 0 {
-			t.Fatalf("width %d: expected non-empty controls", width)
+			t.Fatalf("%dx%d: expected non-empty controls", size.width, size.height)
 		}
 		if gotWidth := lipgloss.Width(controls); gotWidth > maxWidth {
-			t.Fatalf("width %d: controls width = %d, want <= %d", width, gotWidth, maxWidth)
+			t.Fatalf("%dx%d: controls width = %d, want <= %d", size.width, size.height, gotWidth, maxWidth)
 		}
 		renderedPlayer := getPlayerStyles(&model, dims).Render("title\nbar\n" + controls)
-		if lines := strings.Count(renderedPlayer, "\n") + 1; lines > dims.InputHeight+2 {
-			t.Fatalf("width %d: player height = %d lines, want <= %d", width, lines, dims.InputHeight+2)
+		lines := strings.Split(renderedPlayer, "\n")
+		wantMaxLines := max(dims.InputHeight, 3) + 2
+		if len(lines) > wantMaxLines {
+			t.Fatalf("%dx%d: player height = %d lines, want <= %d", size.width, size.height, len(lines), wantMaxLines)
+		}
+		if !strings.Contains(renderedPlayer, "title") || !strings.Contains(renderedPlayer, "bar") || !strings.Contains(renderedPlayer, "space") {
+			t.Fatalf("%dx%d: expected title, bar, and controls visible, got %q", size.width, size.height, renderedPlayer)
+		}
+		if !strings.Contains(lines[len(lines)-1], "╰") || !strings.Contains(lines[len(lines)-1], "╯") {
+			t.Fatalf("%dx%d: expected bottom border preserved, got last line %q", size.width, size.height, lines[len(lines)-1])
 		}
 	}
 }

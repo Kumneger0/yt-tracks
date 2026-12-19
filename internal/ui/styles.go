@@ -52,9 +52,9 @@ func getBorderColor(isFocused bool) lipgloss.Color {
 
 func getPlayerStyles(m *Model, dims LayoutDimensions) lipgloss.Style {
 	width := dims.MainWidth + (dims.SidebarWidth*2 + 4)
-	inputStyle := getStyle(m, dims.InputHeight, width, Player).
-		MaxHeight(dims.InputHeight + 2)
-	return inputStyle
+	contentHeight := max(dims.InputHeight, 3)
+	return getStyle(m, contentHeight, width, Player).
+		MaxHeight(contentHeight + 2)
 }
 
 func getStyle(model *Model, height, width int, focusedOn FocusedOn) lipgloss.Style {
