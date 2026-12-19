@@ -466,110 +466,129 @@ func formatViewCount(count int64) string {
 	}
 }
 
+func joinPartsToWidth(parts []string, sep string, maxWidth int) string {
+	if len(parts) == 0 {
+		return ""
+	}
+	if maxWidth <= 0 {
+		return strings.Join(parts, sep)
+	}
+	var kept []string
+	used := 0
+	sepWidth := lipgloss.Width(sep)
+	for _, part := range parts {
+		partWidth := lipgloss.Width(part)
+		needed := partWidth
+		if len(kept) > 0 {
+			needed += sepWidth
+		}
+		if used+needed > maxWidth {
+			break
+		}
+		kept = append(kept, part)
+		used += needed
+	}
+	if len(kept) == 0 {
+		return lipgloss.NewStyle().MaxWidth(maxWidth).Render(parts[0])
+	}
+	return strings.Join(kept, sep)
+}
+
 func renderPlayerControls(model *Model) string {
 	key := lipgloss.NewStyle().Foreground(accentColor).Bold(true)
-	sep := dimmerStyle.Render("  │  ")
+	sep := dimmerStyle.Render(" │ ")
 	label := lipgloss.NewStyle().Foreground(textSecondary)
 
-	playPauseIcon := "▶"
-	playPauseLabel := " play"
+	playPauseLabel := "play"
 	if model.IsPlaying() {
-		playPauseIcon = "⏸"
-		playPauseLabel = " pause"
+		playPauseLabel = "pause"
 	}
 
 	var parts []string
 	hasTrack := model.isCurrentFocusTrack()
 
+	hint := func(keys, text string) string {
+		return key.Render(keys) + " " + label.Render(text)
+	}
+
 	switch model.FocusedOn {
 	case SideView:
 		parts = append(parts,
-			key.Render("↵")+label.Render(" select")+dimmerStyle.Render("(enter)"),
-			key.Render("✨")+label.Render(" new playlist")+dimmerStyle.Render("(ctrl+t)"),
-			key.Render("→")+label.Render(" main view")+dimmerStyle.Render("(tab)"),
-			key.Render("↓")+label.Render(" player")+dimmerStyle.Render("(shift+tab)"),
-			key.Render("🔍")+label.Render(" search")+dimmerStyle.Render("(ctrl+k)"),
-			key.Render("✕")+label.Render(" quit")+dimmerStyle.Render("(q)"),
+			hint("enter", "select"),
+			hint("space", playPauseLabel),
+			hint("ctrl+t", "new playlist"),
+			hint("tab", "main"),
+			hint("ctrl+k", "search"),
+			hint("q", "quit"),
 		)
 	case MainView:
 		if model.MainViewMode == LyricsMode {
 			parts = append(parts,
-				key.Render("↕")+label.Render(" scroll")+dimmerStyle.Render("(j/k)"),
-				key.Render("→")+label.Render(" queue")+dimmerStyle.Render("(tab)"),
-				key.Render("←")+label.Render(" sidebar")+dimmerStyle.Render("(shift+tab)"),
-				key.Render("🔍")+label.Render(" search")+dimmerStyle.Render("(ctrl+k)"),
-				key.Render("✕")+label.Render(" quit")+dimmerStyle.Render("(q)"),
+				hint("j/k", "scroll"),
+				hint("space", playPauseLabel),
+				hint("ctrl+l", "close"),
+				hint("tab", "queue"),
+				hint("ctrl+k", "search"),
+				hint("q", "quit"),
 			)
 		} else {
 			parts = append(parts,
-				key.Render("▶")+label.Render(" play")+dimmerStyle.Render("(enter)"),
-				key.Render("+")+label.Render(" add queue")+dimmerStyle.Render("(a)"),
+				hint("enter", "play"),
+				hint("a", "queue"),
+				hint("space", playPauseLabel),
 			)
 			if hasTrack {
-				parts = append(parts, key.Render("📋")+label.Render(" playlist")+dimmerStyle.Render("(ctrl+p)"))
+				parts = append(parts, hint("ctrl+p", "playlist"))
 			}
 			parts = append(parts,
-				key.Render("✨")+label.Render(" new playlist")+dimmerStyle.Render("(ctrl+t)"),
-				key.Render("→")+label.Render(" queue")+dimmerStyle.Render("(tab)"),
-				key.Render("←")+label.Render(" sidebar")+dimmerStyle.Render("(shift+tab)"),
-				key.Render("🔍")+label.Render(" search")+dimmerStyle.Render("(ctrl+k)"),
-				key.Render("✕")+label.Render(" quit")+dimmerStyle.Render("(q)"),
+				hint("tab", "queue"),
+				hint("ctrl+k", "search"),
+				hint("q", "quit"),
 			)
 		}
 	case QueueList:
 		parts = append(parts,
-			key.Render("▶")+label.Render(" play")+dimmerStyle.Render("(enter)"),
+			hint("enter", "play"),
+			hint("space", playPauseLabel),
 		)
 		if hasTrack {
-			parts = append(parts, key.Render("📋")+label.Render(" playlist")+dimmerStyle.Render("(ctrl+p)"))
+			parts = append(parts, hint("ctrl+p", "playlist"))
 		}
 		parts = append(parts,
-			key.Render("✕")+label.Render(" remove")+dimmerStyle.Render("(r)"),
-			key.Render("↓")+label.Render(" player")+dimmerStyle.Render("(tab)"),
-			key.Render("←")+label.Render(" main view")+dimmerStyle.Render("(shift+tab)"),
-			key.Render("🔍")+label.Render(" search")+dimmerStyle.Render("(ctrl+k)"),
-			key.Render("✕")+label.Render(" quit")+dimmerStyle.Render("(q)"),
+			hint("r", "remove"),
+			hint("ctrl+q", "related"),
+			hint("tab", "player"),
+			hint("q", "quit"),
 		)
 	case Player:
 		parts = append(parts,
-			key.Render(playPauseIcon)+label.Render(playPauseLabel)+dimmerStyle.Render("(space)"),
-			key.Render("⏮")+label.Render(" prev")+dimmerStyle.Render("(b)"),
-			key.Render("⏭")+label.Render(" next")+dimmerStyle.Render("(n)"),
-			key.Render("⇄")+label.Render(" seek")+dimmerStyle.Render("(←/→)"),
-			key.Render("🔊")+label.Render(" vol")+dimmerStyle.Render("(+/-)"),
-			key.Render("🔇")+label.Render(" mute")+dimmerStyle.Render("(m)"),
-			key.Render("🔀")+label.Render(" shuffle")+dimmerStyle.Render("(s)"),
-			key.Render("🔁")+label.Render(" repeat")+dimmerStyle.Render("(r)"),
-			key.Render("♥")+label.Render(" like")+dimmerStyle.Render("(l)"),
+			hint("space", playPauseLabel),
+			hint("b/n", "prev/next"),
+			hint("←/→", "seek"),
+			hint("+/-", "vol"),
+			hint("m", "mute"),
+			hint("s", "shuffle"),
+			hint("r", "repeat"),
+			hint("l", "like"),
+			hint("ctrl+l", "lyrics"),
 		)
 		if hasTrack {
-			parts = append(parts, key.Render("📋")+label.Render(" playlist")+dimmerStyle.Render("(ctrl+p)"))
+			parts = append(parts, hint("ctrl+p", "playlist"))
 		}
-		parts = append(parts,
-			key.Render("✨")+label.Render(" new playlist")+dimmerStyle.Render("(ctrl+t)"),
-			key.Render("📝")+label.Render(" lyrics")+dimmerStyle.Render("(ctrl+l)"),
-			key.Render("←")+label.Render(" sidebar")+dimmerStyle.Render("(tab)"),
-			key.Render("→")+label.Render(" queue")+dimmerStyle.Render("(shift+tab)"),
-			key.Render("✕")+label.Render(" quit")+dimmerStyle.Render("(q)"),
-		)
 	case SearchBar:
 		parts = append(parts,
-			key.Render("🔍")+label.Render(" search")+dimmerStyle.Render("(enter)"),
-			key.Render("✕")+label.Render(" cancel")+dimmerStyle.Render("(esc)"),
+			hint("enter", "search"),
+			hint("esc", "cancel"),
 		)
-		if hasTrack {
-			parts = append(parts, key.Render("📋")+label.Render(" playlist")+dimmerStyle.Render("(ctrl+p)"))
-		}
 	default:
 		parts = append(parts,
-			key.Render(playPauseIcon)+label.Render(playPauseLabel)+dimmerStyle.Render("(space)"),
-			key.Render("🔍")+label.Render(" search")+dimmerStyle.Render("(ctrl+k)"),
-			key.Render("✕")+label.Render(" quit")+dimmerStyle.Render("(q)"),
+			hint("space", playPauseLabel),
+			hint("ctrl+k", "search"),
+			hint("q", "quit"),
 		)
-		if hasTrack {
-			parts = append(parts, key.Render("📋")+label.Render(" playlist")+dimmerStyle.Render("(ctrl+p)"))
-		}
 	}
 
-	return strings.Join(parts, sep)
+	dims := CalculateLayoutDimensions(model)
+	maxWidth := dims.MainWidth + (dims.SidebarWidth*2 + 4)
+	return joinPartsToWidth(parts, sep, maxWidth)
 }
