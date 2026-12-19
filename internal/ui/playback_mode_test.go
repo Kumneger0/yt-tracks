@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	musicpb "github.com/kumneger0/yt-tracks/gen"
 	"github.com/kumneger0/yt-tracks/internal/types"
 )
@@ -318,8 +319,37 @@ func TestRenderNowPlayingAndControls_ShowPlaybackModes(t *testing.T) {
 	}
 
 	controls := renderPlayerControls(&model)
-	if !containsAny(controls, "(s)") || !containsAny(controls, "(r)") {
-		t.Fatalf("expected (s) and (r) hints in controls, got %q", controls)
+	if !containsAny(controls, "shuffle") || !containsAny(controls, "repeat") {
+		t.Fatalf("expected shuffle and repeat hints in controls, got %q", controls)
+	}
+}
+
+func TestRenderPlayerControls_FitsSingleLineWithoutLayoutShift(t *testing.T) {
+	t.Parallel()
+
+	for _, width := range []int{60, 80, 100, 120} {
+		model := newModeTestModel(0, "a", "b")
+		model.Width = width
+		model.Height = 30
+		model.FocusedOn = Player
+
+		dims := CalculateLayoutDimensions(&model)
+		maxWidth := dims.MainWidth + (dims.SidebarWidth*2 + 4)
+		controls := renderPlayerControls(&model)
+
+		if strings.Contains(controls, "\n") {
+			t.Fatalf("width %d: controls wrapped to multiple lines: %q", width, controls)
+		}
+		if got := len([]rune(controls)); got == 0 {
+			t.Fatalf("width %d: expected non-empty controls", width)
+		}
+		if gotWidth := lipgloss.Width(controls); gotWidth > maxWidth {
+			t.Fatalf("width %d: controls width = %d, want <= %d", width, gotWidth, maxWidth)
+		}
+		renderedPlayer := getPlayerStyles(&model, dims).Render("title\nbar\n" + controls)
+		if lines := strings.Count(renderedPlayer, "\n") + 1; lines > dims.InputHeight+2 {
+			t.Fatalf("width %d: player height = %d lines, want <= %d", width, lines, dims.InputHeight+2)
+		}
 	}
 }
 
