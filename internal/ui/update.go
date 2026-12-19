@@ -1026,6 +1026,8 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (Model, tea.Cmd) {
 		return m.handleCreatePlaylistKey()
 	case "ctrl+p":
 		return m.openPlaylistManagementModal()
+	case "?":
+		return m.handleHelpKey()
 	case keyDown, "j":
 		return m.handleVerticalNavigationKey(msg, true)
 	case "up", "k":
@@ -1044,6 +1046,15 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (Model, tea.Cmd) {
 		return m.handleEnterKey()
 	default:
 		return m, nil
+	}
+}
+
+func (m Model) handleHelpKey() (Model, tea.Cmd) {
+	if m.FocusedOn == SearchBar {
+		return m, nil
+	}
+	return m, func() tea.Msg {
+		return types.OpenModalMsg{ModalType: types.ModalTypeHelp}
 	}
 }
 

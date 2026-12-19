@@ -255,6 +255,7 @@ const (
 	ModalTypeCreatePlaylist
 	ModalTypePlaylistManagement
 	ModalTypeDuplicateConfirm
+	ModalTypeHelp
 )
 
 type OpenModalMsg struct {
