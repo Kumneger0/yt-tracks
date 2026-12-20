@@ -272,9 +272,9 @@ func (m Model) View() string {
 			lipgloss.JoinVertical(lipgloss.Top, searchBar, breadcrumb, loadingText),
 		)
 	case m.MainViewMode == SearchResultMode:
-		resultHeader := titleStyle.Render("  Search Results")
+		resultHeader := appendFilterBadge(titleStyle.Render("  Search Results"), &m.SearchResult, dimensions.MainWidth)
 		mainView = getStyle(&m, dimensions.ContentHeight, dimensions.MainWidth, MainView).Render(
-			lipgloss.JoinVertical(lipgloss.Top, searchBar, resultHeader, lipgloss.NewStyle().Padding(1, 0, 0, 0).Render(m.SearchResult.View())),
+			lipgloss.JoinVertical(lipgloss.Top, searchBar, resultHeader, lipgloss.NewStyle().Padding(1, 0, 0, 0).Render(renderListView(m.SearchResult))),
 		)
 	case m.MainViewMode == LyricsMode:
 		trackName := ""
@@ -287,7 +287,8 @@ func (m Model) View() string {
 			lipgloss.JoinVertical(lipgloss.Top, searchBar, breadcrumb, lyricsHeader, lyricsPadded),
 		)
 	case m.MainViewMode == HomePageMode:
-		homeContent := lipgloss.NewStyle().Padding(1, 0, 0, 0).Render(m.HomePageList.View())
+		breadcrumb = appendFilterBadge(breadcrumb, &m.HomePageList, dimensions.MainWidth)
+		homeContent := lipgloss.NewStyle().Padding(1, 0, 0, 0).Render(renderListView(m.HomePageList))
 		if len(m.HomePageList.Items()) == 0 && m.HomePageNotice != "" {
 			notice := lipgloss.NewStyle().
 				Width(max(dimensions.MainWidth-4, 10)).
@@ -301,8 +302,9 @@ func (m Model) View() string {
 			lipgloss.JoinVertical(lipgloss.Top, searchBar, breadcrumb, homeContent),
 		)
 	default:
+		breadcrumb = appendFilterBadge(breadcrumb, &m.SelectedPlayListItems, dimensions.MainWidth)
 		mainView = getStyle(&m, dimensions.ContentHeight, dimensions.MainWidth, MainView).
-			Render(lipgloss.JoinVertical(lipgloss.Top, searchBar, breadcrumb, lipgloss.NewStyle().Padding(1, 0, 0, 0).Render(m.SelectedPlayListItems.View())))
+			Render(lipgloss.JoinVertical(lipgloss.Top, searchBar, breadcrumb, lipgloss.NewStyle().Padding(1, 0, 0, 0).Render(renderListView(m.SelectedPlayListItems))))
 	}
 
 	var playingView string
@@ -320,12 +322,18 @@ func (m Model) View() string {
 	playing := getPlayerStyles(&m, dimensions).
 		Foreground(playerFg).
 		Render(playingCombined)
-	var rightColumnView string
-	showRelated := m.RightColumnMode == RightColumnRelated
-	if showRelated {
-		rightColumnView = m.RelatedList.View()
+	var rightColumnList list.Model
+	if m.isShowingRelated() {
+		rightColumnList = m.RelatedList
 	} else {
-		rightColumnView = m.QueueList.View()
+		rightColumnList = m.QueueList
+	}
+	var rightColumnView string
+	if badge := renderFilterBadge(&rightColumnList, dimensions.SidebarWidth); badge != "" {
+		rightColumnList.SetHeight(max(dimensions.ContentHeight-1, 1))
+		rightColumnView = lipgloss.JoinVertical(lipgloss.Left, badge, renderListView(rightColumnList))
+	} else {
+		rightColumnView = renderListView(rightColumnList)
 	}
 	queueList := getStyle(&m, dimensions.ContentHeight, dimensions.SidebarWidth, QueueList).Render(rightColumnView)
 	combinedView := lipgloss.JoinVertical(lipgloss.Top,
@@ -588,7 +596,7 @@ func (m *Model) SyncQueueList() tea.Cmd {
 			}
 		}
 	}
-	return m.QueueList.SetItems(items)
+	return wrapListCmd(listTargetQueue, m.QueueList.SetItems(items))
 }
 
 func RemoveListDefaults(listToRemoveDefaults *list.Model) {
@@ -597,6 +605,8 @@ func RemoveListDefaults(listToRemoveDefaults *list.Model) {
 		listToRemoveDefaults.SetShowPagination(false)
 		listToRemoveDefaults.SetShowHelp(false)
 		listToRemoveDefaults.SetShowStatusBar(false)
+		listToRemoveDefaults.DisableQuitKeybindings()
+		configureListFilter(listToRemoveDefaults)
 	}
 }
 

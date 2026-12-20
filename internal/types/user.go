@@ -57,7 +57,7 @@ type HomePageContentItem struct {
 }
 
 func (h HomePageContentItem) FilterValue() string {
-	return h.ItemTitle
+	return filterWithArtists(h.ItemTitle, h.Artists, h.Description)
 }
 
 func (h HomePageContentItem) Title() string {

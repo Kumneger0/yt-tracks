@@ -304,9 +304,11 @@ func (m Model) handleUpdatePlaylistMessage(msg types.UpdatePlaylistMsg) (tea.Mod
 			m.IsOnPagination = false
 			selectedPlayListItems := m.SelectedPlayListItems.Items()
 			selectedPlayListItems = append(selectedPlayListItems, playListItemSongs...)
-			cmd = m.SelectedPlayListItems.SetItems(selectedPlayListItems)
+			cmd = wrapListCmd(listTargetPlaylist, m.SelectedPlayListItems.SetItems(selectedPlayListItems))
 		} else {
-			cmd = m.SelectedPlayListItems.SetItems(playListItemSongs)
+			m.SelectedPlayListItems.ResetFilter()
+			m.SelectedPlayListItems.ResetSelected()
+			cmd = wrapListCmd(listTargetPlaylist, m.SelectedPlayListItems.SetItems(playListItemSongs))
 		}
 		if m.PendingContextName != "" {
 			m.SelectedPlayListItems.Title = m.PendingContextName
@@ -753,6 +755,14 @@ func isInputMessage(msg tea.Msg) bool {
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if filterMsg, ok := msg.(listFilterMsg); ok {
+		if targetList := m.listByTarget(filterMsg.target); targetList != nil {
+			updated, cmd := targetList.Update(filterMsg.msg)
+			*targetList = updated
+			return m, wrapListCmd(filterMsg.target, cmd)
+		}
+		return m, nil
+	}
 	switch {
 	case isPlaylistMessage(msg):
 		return m.handlePlaylistMessage(msg)
@@ -979,6 +989,18 @@ func (m Model) handleInputMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.UpdateListDimensions()
 		return m, nil
 	case tea.KeyMsg:
+		if m.isFilteringActiveList() {
+			keyStr := msg.String()
+			if keyStr == keyCtrlC {
+				return m.handleActionKey(keyCtrlC)
+			}
+			if activeList := m.focusedList(); activeList != nil && activeList.FilterValue() == "" &&
+				(keyStr == keyEnter || keyStr == "up" || keyStr == keyDown) {
+				activeList.ResetFilter()
+				return m, nil
+			}
+			return m.updateFocusedAndAlert(msg)
+		}
 		model, cmd := m.handleKeyPress(msg)
 		m = model
 		if cmd != nil {
@@ -988,11 +1010,7 @@ func (m Model) handleInputMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, tea.Batch(cmd, searchCmd)
 		}
-		model, focusCmd := updateFocusedComponent(&m, msg)
-		m = model
-		outAlert, alertCmd := m.Alert.Update(msg)
-		m.Alert = outAlert.(bubbleup.AlertModel)
-		return m, tea.Batch(focusCmd, alertCmd)
+		return m.updateFocusedAndAlert(msg)
 	case tea.MouseMsg:
 		x := msg.X
 		y := msg.Y
@@ -1107,9 +1125,7 @@ func (m Model) handleVerticalNavigationKey(msg tea.KeyMsg, isDown bool) (Model, 
 		return m, nil
 	}
 	if m.MainViewMode == HomePageMode {
-		var cmd tea.Cmd
-		m.HomePageList, cmd = m.HomePageList.Update(msg)
-		return m, cmd
+		return m, nil
 	}
 	if isDown {
 		listModel := getListItemForMusicToChoose(&m, m.FocusedOn)
@@ -1127,6 +1143,10 @@ func (m Model) handleEscapeKey() (Model, tea.Cmd) {
 	if m.FocusedOn == SearchBar {
 		m.Search.Blur()
 		m.FocusedOn = SideView
+		return m, nil
+	}
+	if activeList := m.focusedList(); activeList != nil && activeList.IsFiltered() {
+		activeList.ResetFilter()
 		return m, nil
 	}
 	if m.MainViewMode == HomePageMode && m.HomePageViewMode == HomePageContentView {
@@ -1235,11 +1255,11 @@ func (m Model) handleActionKey(key string) (Model, tea.Cmd) {
 
 func (m *Model) removeTrackFromQueue() (Model, tea.Cmd) {
 	var cmd tea.Cmd
-	showRelated := (m.RightColumnMode == RightColumnRelated || m.RightColumnMode == "") && len(m.RelatedList.Items()) > 0
+	showRelated := m.isShowingRelated()
 	if m.FocusedOn == QueueList && !showRelated {
 		shouldIRemoveFromPlaybackContext := true
 		if m.Queue != nil && m.Queue.Len() > 0 {
-			selectedIdx := m.QueueList.Index()
+			selectedIdx := m.QueueList.GlobalIndex()
 			userQueueTracks := m.Queue.AllTracks()
 			trackIdx := selectedIdx - 1
 			if trackIdx >= 0 && trackIdx < len(userQueueTracks) {
@@ -1269,7 +1289,7 @@ func (m *Model) selectedContextTrackFromQueueList() *types.PlaylistTrackObject {
 	if !ok {
 		return nil
 	}
-	selectedRow := m.QueueList.Index()
+	selectedRow := m.QueueList.GlobalIndex()
 	headerOffset := 1
 	if m.Queue != nil && m.Queue.Len() > 0 {
 		headerOffset += m.Queue.Len() + 1
@@ -2223,8 +2243,7 @@ func (m Model) addMusicToQueue() (Model, tea.Cmd) {
 			}
 		}
 	case QueueList:
-		showRelated := (m.RightColumnMode == RightColumnRelated || m.RightColumnMode == "") && len(m.RelatedList.Items()) > 0
-		if len(m.RelatedList.Items()) > 0 && showRelated {
+		if m.isShowingRelated() && len(m.RelatedList.Items()) > 0 {
 			selectedItem = m.RelatedList.SelectedItem()
 		}
 	}
@@ -2330,8 +2349,7 @@ func getListItemForMusicToChoose(model *Model, focusedOn FocusedOn) *list.Model 
 		return &model.SelectedPlayListItems
 	}
 	if focusedOn == QueueList {
-		showRelated := (model.RightColumnMode == RightColumnRelated || model.RightColumnMode == "") && len(model.RelatedList.Items()) > 0
-		if showRelated {
+		if model.isShowingRelated() {
 			return &model.RelatedList
 		}
 		return &model.QueueList
@@ -2476,7 +2494,7 @@ func (m Model) playTrackFromList(track types.PlaylistTrackObject) (Model, tea.Cm
 	if contextName == "" {
 		contextName = "Playlist"
 	}
-	sourceIdx := m.SelectedPlayListItems.Index()
+	sourceIdx := m.SelectedPlayListItems.GlobalIndex()
 	occurrence := 0
 	for i, item := range playlistItems {
 		if pt, ok := item.(types.PlaylistTrackObject); ok && pt.Track != nil && pt.Track.VideoId == track.Track.VideoId {
@@ -2556,7 +2574,7 @@ func (m Model) handleHomePageEnter() (Model, tea.Cmd) {
 			if contextName == "" {
 				contextName = "Home"
 			}
-			sourceIdx := m.HomePageList.Index()
+			sourceIdx := m.HomePageList.GlobalIndex()
 			occurrence := 0
 			for i, hpItem := range m.HomePageList.Items() {
 				if ci, ok := hpItem.(types.HomePageContentItem); ok && ci.VideoID == trackID {
@@ -2731,7 +2749,7 @@ func (m Model) handlePlaylistTrackEnter(selectedItem types.PlaylistTrackObject) 
 
 	var queueListUpdateCmd tea.Cmd
 	if m.FocusedOn == QueueList {
-		selectedIdx := m.QueueList.Index()
+		selectedIdx := m.QueueList.GlobalIndex()
 		inQueue := false
 		if m.Queue != nil && m.Queue.Len() > 0 {
 			userQueueTracks := m.Queue.AllTracks()
@@ -3163,6 +3181,14 @@ func updateDelegate(model *Model) {
 	model.RelatedList.SetDelegate(CustomDelegate{Model: model})
 }
 
+func (m Model) updateFocusedAndAlert(msg tea.Msg) (tea.Model, tea.Cmd) {
+	model, focusCmd := updateFocusedComponent(&m, msg)
+	m = model
+	outAlert, alertCmd := m.Alert.Update(msg)
+	m.Alert = outAlert.(bubbleup.AlertModel)
+	return m, tea.Batch(focusCmd, alertCmd)
+}
+
 func updateFocusedComponent(model *Model, msg tea.Msg) (Model, tea.Cmd) {
 	var cmd tea.Cmd
 	switch model.FocusedOn {
@@ -3174,25 +3200,14 @@ func updateFocusedComponent(model *Model, msg tea.Msg) (Model, tea.Cmd) {
 		model.Search.Blur()
 		model.SideBarList, cmd = model.SideBarList.Update(msg)
 		return *model, cmd
-	case QueueList:
-		var cmd tea.Cmd
-		showRelated := (model.RightColumnMode == RightColumnRelated || model.RightColumnMode == "") && len(model.RelatedList.Items()) > 0
-		if showRelated {
-			model.RelatedList, cmd = model.RelatedList.Update(msg)
-		} else {
-			model.QueueList, cmd = model.QueueList.Update(msg)
-		}
-		return *model, cmd
-	case MainView:
-		switch model.MainViewMode {
-		case NormalMode:
-			model.SelectedPlayListItems, cmd = model.SelectedPlayListItems.Update(msg)
-			return *model, cmd
-		case SearchResultMode:
-			model.SearchResult, cmd = model.SearchResult.Update(msg)
-			return *model, cmd
-		}
 	default:
+		if target := model.focusedListTarget(); target != listTargetNone {
+			if targetList := model.listByTarget(target); targetList != nil {
+				updated, listCmd := targetList.Update(msg)
+				*targetList = updated
+				return *model, wrapListCmd(target, listCmd)
+			}
+		}
 	}
 	return *model, nil
 }

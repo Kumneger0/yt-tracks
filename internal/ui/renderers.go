@@ -45,7 +45,7 @@ func (d CustomDelegate) Render(writer io.Writer, listModel list.Model, index int
 }
 
 func isItemSelected(d CustomDelegate, listModel list.Model, index int) bool {
-	if d.Model == nil {
+	if d.Model == nil || listModel.SettingFilter() {
 		return false
 	}
 	title := listModel.Title
@@ -506,9 +506,24 @@ func renderPlayerControls(model *Model) string {
 	hint := func(keys, text string) string {
 		return key.Render(keys) + " " + label.Render(text)
 	}
+	appendFilterAndTrackHints := func() {
+		parts = append(parts, hint("/", "filter"))
+		if model.isActiveListFiltered() {
+			parts = append(parts, hint("esc", "clear filter"))
+		}
+		parts = append(parts, hint("space", playPauseLabel))
+		if hasTrack {
+			parts = append(parts, hint("ctrl+p", "playlist"))
+		}
+	}
 
-	switch model.FocusedOn {
-	case SideView:
+	switch {
+	case model.isFilteringActiveList():
+		parts = append(parts,
+			hint("enter/↑/↓", "apply"),
+			hint("esc", "cancel"),
+		)
+	case model.FocusedOn == SideView:
 		parts = append(parts,
 			hint("enter", "select"),
 			hint("space", playPauseLabel),
@@ -518,7 +533,7 @@ func renderPlayerControls(model *Model) string {
 			hint("?", "help"),
 			hint("q", "quit"),
 		)
-	case MainView:
+	case model.FocusedOn == MainView:
 		if model.MainViewMode == LyricsMode {
 			parts = append(parts,
 				hint("j/k", "scroll"),
@@ -533,11 +548,8 @@ func renderPlayerControls(model *Model) string {
 			parts = append(parts,
 				hint("enter", "play"),
 				hint("a", "queue"),
-				hint("space", playPauseLabel),
 			)
-			if hasTrack {
-				parts = append(parts, hint("ctrl+p", "playlist"))
-			}
+			appendFilterAndTrackHints()
 			parts = append(parts,
 				hint("tab", "queue"),
 				hint("ctrl+k", "search"),
@@ -545,14 +557,9 @@ func renderPlayerControls(model *Model) string {
 				hint("q", "quit"),
 			)
 		}
-	case QueueList:
-		parts = append(parts,
-			hint("enter", "play"),
-			hint("space", playPauseLabel),
-		)
-		if hasTrack {
-			parts = append(parts, hint("ctrl+p", "playlist"))
-		}
+	case model.FocusedOn == QueueList:
+		parts = append(parts, hint("enter", "play"))
+		appendFilterAndTrackHints()
 		parts = append(parts,
 			hint("r", "remove"),
 			hint("ctrl+q", "related"),
@@ -560,7 +567,7 @@ func renderPlayerControls(model *Model) string {
 			hint("?", "help"),
 			hint("q", "quit"),
 		)
-	case Player:
+	case model.FocusedOn == Player:
 		parts = append(parts,
 			hint("space", playPauseLabel),
 			hint("b/n", "prev/next"),
@@ -576,7 +583,7 @@ func renderPlayerControls(model *Model) string {
 		if hasTrack {
 			parts = append(parts, hint("ctrl+p", "playlist"))
 		}
-	case SearchBar:
+	case model.FocusedOn == SearchBar:
 		parts = append(parts,
 			hint("enter", "search"),
 			hint("esc", "cancel"),
