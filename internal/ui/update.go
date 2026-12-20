@@ -29,27 +29,28 @@ import (
 )
 
 const (
-	keyTab                                  = "tab"
-	keyShiftTab                             = "shift+tab"
-	keyEnter                                = "enter"
-	keyDown                                 = "down"
-	keyLeft                                 = "left"
-	keyRight                                = "right"
-	keyCtrlC                                = "ctrl+c"
-	noLyricsLiveMsg                         = "Lyrics are not available for live lofi streams."
-	lrclibTimeout                           = 15 * time.Second
-	timeoutErrorMessage                     = "Request timed out. Please check your connection and try again."
-	seekStepSeconds                         = 10.0
-	seekLargeStepSeconds                    = 30.0
-	mprisObjectPath         dbus.ObjectPath = "/org/mpris/MediaPlayer2"
-	mprisPlayerInterface                    = "org.mpris.MediaPlayer2.Player"
-	mprisSeekedSignal                       = "org.mpris.MediaPlayer2.Player.Seeked"
-	mprisPropPosition                       = "Position"
-	mprisPropPlaybackStatus                 = "PlaybackStatus"
-	mprisPropVolume                         = "Volume"
-	mprisPropMetadata                       = "Metadata"
-	mprisStatusPlaying                      = "Playing"
-	mprisStatusPaused                       = "Paused"
+	keyTab                                    = "tab"
+	keyShiftTab                               = "shift+tab"
+	keyEnter                                  = "enter"
+	keyDown                                   = "down"
+	keyLeft                                   = "left"
+	keyRight                                  = "right"
+	keyCtrlC                                  = "ctrl+c"
+	noLyricsLiveMsg                           = "Lyrics are not available for live lofi streams."
+	defaultSidebarTracksLimit                 = 100
+	lrclibTimeout                             = 15 * time.Second
+	timeoutErrorMessage                       = "Request timed out. Please check your connection and try again."
+	seekStepSeconds                           = 10.0
+	seekLargeStepSeconds                      = 30.0
+	mprisObjectPath           dbus.ObjectPath = "/org/mpris/MediaPlayer2"
+	mprisPlayerInterface                      = "org.mpris.MediaPlayer2.Player"
+	mprisSeekedSignal                         = "org.mpris.MediaPlayer2.Player.Seeked"
+	mprisPropPosition                         = "Position"
+	mprisPropPlaybackStatus                   = "PlaybackStatus"
+	mprisPropVolume                           = "Volume"
+	mprisPropMetadata                         = "Metadata"
+	mprisStatusPlaying                        = "Playing"
+	mprisStatusPaused                         = "Paused"
 )
 
 func formatUserError(err error) string {
@@ -309,6 +310,8 @@ func (m Model) handleUpdatePlaylistMessage(msg types.UpdatePlaylistMsg) (tea.Mod
 			m.SelectedPlayListItems.ResetFilter()
 			m.SelectedPlayListItems.ResetSelected()
 			cmd = wrapListCmd(listTargetPlaylist, m.SelectedPlayListItems.SetItems(playListItemSongs))
+			m.FocusedOn = MainView
+			updateDelegate(&m)
 		}
 		if m.PendingContextName != "" {
 			m.SelectedPlayListItems.Title = m.PendingContextName
@@ -322,6 +325,9 @@ func (m Model) handleUpdatePlaylistMessage(msg types.UpdatePlaylistMsg) (tea.Mod
 	}
 	if msg.Err != nil {
 		m.IsOnPagination = false
+		if errors.Is(msg.Err, context.Canceled) {
+			return m, nil
+		}
 		alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
 		return m, alertCmd
 	}
@@ -2397,6 +2403,37 @@ func (m Model) fetchHomePage() (Model, tea.Cmd) {
 	return m, tea.Batch(SendLoadingCmd(), homePageFeed)
 }
 
+func (m Model) fetchSidebarTracks(title string, fetch func(ctx context.Context) ([]*musicpb.Song, error)) (Model, tea.Cmd) {
+	m.cancelNavigation()
+	m.cancelLyrics()
+	ctx, cancel := context.WithCancel(context.Background())
+	m.navigationCancel = cancel
+	m.PendingContextName = title
+	fetchCmd := func() tea.Msg {
+		defer cancel()
+		if ctx.Err() != nil {
+			return nil
+		}
+		songs, err := fetch(ctx)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err != nil {
+			slog.Error(err.Error())
+			return types.UpdatePlaylistMsg{Err: err}
+		}
+		tracks := make([]*types.PlaylistTrackObject, 0, len(songs))
+		for _, song := range songs {
+			if song == nil {
+				continue
+			}
+			tracks = append(tracks, &types.PlaylistTrackObject{Track: song})
+		}
+		return types.UpdatePlaylistMsg{Playlist: tracks}
+	}
+	return m, tea.Batch(SendLoadingCmd(), fetchCmd)
+}
+
 func (m Model) handleSidebarEnter() (Model, tea.Cmd) {
 	item, ok := m.SideBarList.SelectedItem().(types.SidebarItem)
 	if !ok {
@@ -2417,7 +2454,7 @@ func (m Model) handleSidebarEnter() (Model, tea.Cmd) {
 		m.PendingContextName = TitleLibrary
 		libraryCmd := func() tea.Msg {
 			defer cancel()
-			library, err := m.YtMusicClient.GetLibrary(ctx, &musicpb.GetLibraryRequest{Limit: 100})
+			library, err := m.YtMusicClient.GetLibrary(ctx, &musicpb.GetLibraryRequest{Limit: defaultSidebarTracksLimit})
 			if ctx.Err() != nil {
 				return nil
 			}
@@ -2431,6 +2468,30 @@ func (m Model) handleSidebarEnter() (Model, tea.Cmd) {
 			}
 		}
 		return m, tea.Batch(SendLoadingCmd(), libraryCmd)
+	}
+
+	if strings.EqualFold(itemName, TitleLikedSongs) {
+		return m.fetchSidebarTracks(TitleLikedSongs, func(ctx context.Context) ([]*musicpb.Song, error) {
+			resp, err := m.YtMusicClient.GetUserSavedTracks(ctx, &musicpb.GetUserSavedTracksRequest{
+				Limit: defaultSidebarTracksLimit,
+			})
+			if err != nil || resp == nil {
+				return nil, err
+			}
+			return resp.Tracks, nil
+		})
+	}
+
+	if strings.EqualFold(itemName, TitleHistory) {
+		return m.fetchSidebarTracks(TitleHistory, func(ctx context.Context) ([]*musicpb.Song, error) {
+			resp, err := m.YtMusicClient.GetUserTopItems(ctx, &musicpb.GetUserTopItemsRequest{
+				Limit: defaultSidebarTracksLimit,
+			})
+			if err != nil || resp == nil {
+				return nil, err
+			}
+			return resp.Tracks, nil
+		})
 	}
 
 	if strings.EqualFold(itemName, LofiStreamTitle) {

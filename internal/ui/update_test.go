@@ -1413,7 +1413,7 @@ func TestUpdate_LyricsMsg_PreservesCurrentViewMode(t *testing.T) {
 }
 
 func TestUpdate_SidebarEnterCancelsLyrics(t *testing.T) {
-	targets := []string{TitleHome, TitleLibrary, LofiStreamTitle}
+	targets := []string{TitleHome, TitleLibrary, TitleLikedSongs, TitleHistory, LofiStreamTitle}
 
 	for _, target := range targets {
 		t.Run(target, func(t *testing.T) {

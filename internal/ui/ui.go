@@ -54,6 +54,8 @@ const (
 const (
 	TitleHome       = "Home"
 	TitleLibrary    = "Library"
+	TitleLikedSongs = "Liked Songs"
+	TitleHistory    = "History"
 	LofiStreamTitle = "Lofi Stream"
 )
 

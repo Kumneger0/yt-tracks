@@ -359,6 +359,8 @@ func runApp(cmd *cobra.Command, opts appOptions) error {
 	sideBarItems := []struct{ name, icon string }{
 		{name: ui.TitleHome, icon: ui.HomeIcon},
 		{name: ui.TitleLibrary, icon: ui.BookmarkIcon},
+		{name: ui.TitleLikedSongs, icon: ui.LikedIcon},
+		{name: ui.TitleHistory, icon: ui.HistoryIcon},
 		{name: ui.LofiStreamTitle, icon: ui.LofiIcon},
 	}
 	var SideBarMenuList []list.Item

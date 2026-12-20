@@ -15,5 +15,6 @@ const (
 	PauseIcon    = "⏸"
 	HomeIcon     = "⌂"
 	BookmarkIcon = "🔖"
+	HistoryIcon  = "↺"
 	LofiIcon     = "🎧"
 )
