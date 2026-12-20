@@ -291,6 +291,9 @@ func (m Model) handleRemoveFromPlaylistMessage(msg types.RemoveFromPlaylistMsg) 
 }
 
 func (m Model) handleUpdatePlaylistMessage(msg types.UpdatePlaylistMsg) (tea.Model, tea.Cmd) {
+	if msg.Generation != 0 && msg.Generation != m.navigationGen {
+		return m, nil
+	}
 	m.IsSearchLoading = false
 	if msg.Playlist != nil {
 		var playListItemSongs []list.Item
@@ -526,6 +529,9 @@ func (m Model) handleGetLibraryMessage(msg types.GetLibraryMsg) (tea.Model, tea.
 }
 
 func (m Model) handlePlaylistDetailMessage(msg types.PlaylistDetailMsg) (tea.Model, tea.Cmd) {
+	if msg.Generation != 0 && msg.Generation != m.navigationGen {
+		return m, nil
+	}
 	if msg.Err != nil {
 		if errors.Is(msg.Err, context.Canceled) {
 			return m, nil
@@ -541,13 +547,17 @@ func (m Model) handlePlaylistDetailMessage(msg types.PlaylistDetailMsg) (tea.Mod
 	for _, track := range msg.Playlist.Tracks {
 		tracks = append(tracks, &types.PlaylistTrackObject{Track: track})
 	}
+	gen := msg.Generation
 	cmd := func() tea.Msg {
-		return types.UpdatePlaylistMsg{Playlist: tracks}
+		return types.UpdatePlaylistMsg{Playlist: tracks, Generation: gen}
 	}
 	return m, cmd
 }
 
 func (m Model) handleUpdateHomePageContentMessage(msg types.UpdateHomePageContentMsg) (tea.Model, tea.Cmd) {
+	if msg.Generation != 0 && msg.Generation != m.navigationGen {
+		return m, nil
+	}
 	var items []list.Item
 	contents := m.HomePageData.Sections[msg.Item.Index]
 	if contents == nil {
@@ -1012,7 +1022,7 @@ func (m Model) handleInputMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m.updateFocusedAndAlert(msg)
 		}
-		model, cmd := m.handleKeyPress(msg)
+		model, cmd, consumed := m.handleKeyPress(msg)
 		m = model
 		if cmd != nil {
 			var searchCmd tea.Cmd
@@ -1020,6 +1030,11 @@ func (m Model) handleInputMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.Search, searchCmd = m.Search.Update(msg)
 			}
 			return m, tea.Batch(cmd, searchCmd)
+		}
+		if consumed {
+			outAlert, alertCmd := m.Alert.Update(msg)
+			m.Alert = outAlert.(bubbleup.AlertModel)
+			return m, alertCmd
 		}
 		return m.updateFocusedAndAlert(msg)
 	case tea.MouseMsg:
@@ -1077,36 +1092,49 @@ func (m Model) handlePagination(listModel *list.Model, currentIndex *int) (Model
 	return m, nil
 }
 
-func (m Model) handleKeyPress(msg tea.KeyMsg) (Model, tea.Cmd) {
+func (m Model) handleKeyPress(msg tea.KeyMsg) (Model, tea.Cmd, bool) {
 	key := msg.String()
 
 	switch key {
 	case "ctrl+t":
-		return m.handleCreatePlaylistKey()
+		model, cmd := m.handleCreatePlaylistKey()
+		return model, cmd, false
 	case "ctrl+p":
-		return m.openPlaylistManagementModal()
+		model, cmd := m.openPlaylistManagementModal()
+		return model, cmd, false
 	case "?":
-		return m.handleHelpKey()
+		model, cmd := m.handleHelpKey()
+		return model, cmd, false
 	case keyDown, "j":
-		return m.handleVerticalNavigationKey(msg, true)
+		model, cmd := m.handleVerticalNavigationKey(msg, true)
+		return model, cmd, false
 	case "up", "k":
-		return m.handleVerticalNavigationKey(msg, false)
+		model, cmd := m.handleVerticalNavigationKey(msg, false)
+		return model, cmd, false
 	case "ctrl+k":
-		return m.handleSearchFocusKey()
+		model, cmd := m.handleSearchFocusKey()
+		return model, cmd, false
 	case "esc", "escape":
-		return m.handleEscapeKey()
+		model, cmd := m.handleEscapeKey()
+		return model, cmd, true
 	case keyBackspace:
-		return m.handleBackspaceKey()
+		consumed := m.FocusedOn != SearchBar
+		model, cmd := m.handleBackspaceKey()
+		return model, cmd, consumed
 	case "a", "r", "s", "ctrl+l", "l", " ", "b", "n", "+", "=", "-", "m", keyLeft, keyRight, "shift+left", "shift+right", "ctrl+q", "q", keyCtrlC:
-		return m.handleActionKey(key)
+		model, cmd := m.handleActionKey(key)
+		return model, cmd, false
 	case keyTab:
-		return changeFocusMode(&m, false)
+		model := changeFocusMode(&m, false)
+		return model, nil, false
 	case keyShiftTab:
-		return changeFocusMode(&m, true)
+		model := changeFocusMode(&m, true)
+		return model, nil, false
 	case keyEnter:
-		return m.handleEnterKey()
+		model, cmd := m.handleEnterKey()
+		return model, cmd, false
 	default:
-		return m, nil
+		return m, nil, false
 	}
 }
 
@@ -1494,9 +1522,23 @@ type lrclibQuery struct {
 }
 
 func (m *Model) cancelNavigation() {
+	m.navigationGen++
 	if m.navigationCancel != nil {
 		m.navigationCancel()
 		m.navigationCancel = nil
+	}
+}
+
+func stampNavGeneration(msg tea.Msg, gen uint64) tea.Msg {
+	switch typed := msg.(type) {
+	case types.UpdatePlaylistMsg:
+		typed.Generation = gen
+		return typed
+	case types.PlaylistDetailMsg:
+		typed.Generation = gen
+		return typed
+	default:
+		return msg
 	}
 }
 
@@ -2461,6 +2503,8 @@ func (m Model) navigateToDetailView(title string, fetchFn func(ctx context.Conte
 	m.FocusedOn = MainView
 	m.IsOnPagination = false
 	m.PaginationInfo = nil
+	m.IsSearchLoading = true
+	gen := m.navigationGen
 	ctx, cancel := context.WithCancel(context.Background())
 	m.navigationCancel = cancel
 	fetchCmd := func() tea.Msg {
@@ -2469,10 +2513,10 @@ func (m Model) navigateToDetailView(title string, fetchFn func(ctx context.Conte
 		if ctx.Err() != nil {
 			return nil
 		}
-		return msg
+		return stampNavGeneration(msg, gen)
 	}
 	updateDelegate(&m)
-	return m, tea.Batch(fetchCmd, SendLoadingCmd())
+	return m, fetchCmd
 }
 
 func appendToPlayHistory(model *Model, track *types.PlaylistTrackObject) {
@@ -2560,8 +2604,10 @@ func (m Model) handleHomePageEnter() (Model, tea.Cmd) {
 		if !ok {
 			return m, nil
 		}
+		m.cancelNavigation()
+		gen := m.navigationGen
 		cmd := func() tea.Msg {
-			return types.UpdateHomePageContentMsg{Item: item}
+			return types.UpdateHomePageContentMsg{Item: item, Generation: gen}
 		}
 		m.pushNavHistory()
 		m.BreadcrumbItems = append(m.BreadcrumbItems, types.Breadcrumb{Name: item.SectionTitle, Icon: ""})
@@ -2956,9 +3002,11 @@ func (m Model) handleRelatedContentItemEnter(selectedItem types.SongRelatedConte
 
 func (m Model) handleSearchBarEnter() (Model, tea.Cmd) {
 	m.cancelLyrics()
+	m.cancelNavigation()
 	m.clearNavHistory()
 	query := m.Search.Value()
 	if query == m.SearchQuery && len(m.SearchResult.Items()) > 0 {
+		m.IsSearchLoading = false
 		m.MainViewMode = SearchResultMode
 		m.Search.Blur()
 		m.FocusedOn = MainView
@@ -2966,7 +3014,6 @@ func (m Model) handleSearchBarEnter() (Model, tea.Cmd) {
 		return m, nil
 	}
 
-	m.cancelNavigation()
 	ctx, cancel := context.WithCancel(context.Background())
 	m.navigationCancel = cancel
 
@@ -3206,7 +3253,7 @@ func (m Model) PlaySelectedMusic(selectedMusic types.PlaylistTrackObject) (Model
 	return m, tea.Batch(cmds...)
 }
 
-func changeFocusMode(model *Model, shift bool) (Model, tea.Cmd) {
+func changeFocusMode(model *Model, shift bool) Model {
 	var next, prev FocusedOn
 	switch model.FocusedOn {
 	case SideView:
@@ -3228,10 +3275,10 @@ func changeFocusMode(model *Model, shift bool) (Model, tea.Cmd) {
 			} else {
 				model.FocusedOn = SideView
 			}
-			return *model, nil
+			return *model
 		}
 		model.FocusedOn = SideView
-		return *model, nil
+		return *model
 	}
 
 	if shift {
@@ -3241,7 +3288,7 @@ func changeFocusMode(model *Model, shift bool) (Model, tea.Cmd) {
 	}
 
 	updateDelegate(model)
-	return *model, nil
+	return *model
 }
 
 func updateDelegate(model *Model) {

@@ -124,6 +124,7 @@ type Model struct {
 	pendingSeekTarget        float64
 	confirmedPlayedSeconds   float64
 	navigationCancel         context.CancelFunc
+	navigationGen            uint64
 	prefetchCancel           context.CancelFunc
 	lyricsCancel             context.CancelFunc
 	SelectedTrack            *SelectedTrack
