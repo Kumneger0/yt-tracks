@@ -32,6 +32,7 @@ const (
 	keyTab                                   = "tab"
 	keyShiftTab                              = "shift+tab"
 	keyEnter                                 = "enter"
+	keyBackspace                             = "backspace"
 	keyDown                                  = "down"
 	keyLeft                                  = "left"
 	keyRight                                 = "right"
@@ -538,7 +539,13 @@ func (m Model) handleGetLibraryMessage(msg types.GetLibraryMsg) (tea.Model, tea.
 }
 
 func (m Model) handlePlaylistDetailMessage(msg types.PlaylistDetailMsg) (tea.Model, tea.Cmd) {
+	if msg.Generation != 0 && msg.Generation != m.navigationGen {
+		return m, nil
+	}
 	if msg.Err != nil {
+		if errors.Is(msg.Err, context.Canceled) {
+			return m, nil
+		}
 		slog.Error(msg.Err.Error())
 		alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
 		return m, alertCmd
@@ -550,13 +557,17 @@ func (m Model) handlePlaylistDetailMessage(msg types.PlaylistDetailMsg) (tea.Mod
 	for _, track := range msg.Playlist.Tracks {
 		tracks = append(tracks, &types.PlaylistTrackObject{Track: track})
 	}
+	gen := msg.Generation
 	cmd := func() tea.Msg {
-		return types.UpdatePlaylistMsg{Playlist: tracks}
+		return types.UpdatePlaylistMsg{Playlist: tracks, Generation: gen}
 	}
 	return m, cmd
 }
 
 func (m Model) handleUpdateHomePageContentMessage(msg types.UpdateHomePageContentMsg) (tea.Model, tea.Cmd) {
+	if msg.Generation != 0 && msg.Generation != m.navigationGen {
+		return m, nil
+	}
 	var items []list.Item
 	contents := m.HomePageData.Sections[msg.Item.Index]
 	if contents == nil {
@@ -1021,7 +1032,7 @@ func (m Model) handleInputMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m.updateFocusedAndAlert(msg)
 		}
-		model, cmd := m.handleKeyPress(msg)
+		model, cmd, consumed := m.handleKeyPress(msg)
 		m = model
 		if cmd != nil {
 			var searchCmd tea.Cmd
@@ -1029,6 +1040,11 @@ func (m Model) handleInputMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.Search, searchCmd = m.Search.Update(msg)
 			}
 			return m, tea.Batch(cmd, searchCmd)
+		}
+		if consumed {
+			outAlert, alertCmd := m.Alert.Update(msg)
+			m.Alert = outAlert.(bubbleup.AlertModel)
+			return m, alertCmd
 		}
 		return m.updateFocusedAndAlert(msg)
 	case tea.MouseMsg:
@@ -1086,34 +1102,49 @@ func (m Model) handlePagination(listModel *list.Model, currentIndex *int) (Model
 	return m, nil
 }
 
-func (m Model) handleKeyPress(msg tea.KeyMsg) (Model, tea.Cmd) {
+func (m Model) handleKeyPress(msg tea.KeyMsg) (Model, tea.Cmd, bool) {
 	key := msg.String()
 
 	switch key {
 	case "ctrl+t":
-		return m.handleCreatePlaylistKey()
+		model, cmd := m.handleCreatePlaylistKey()
+		return model, cmd, false
 	case "ctrl+p":
-		return m.openPlaylistManagementModal()
+		model, cmd := m.openPlaylistManagementModal()
+		return model, cmd, false
 	case "?":
-		return m.handleHelpKey()
+		model, cmd := m.handleHelpKey()
+		return model, cmd, false
 	case keyDown, "j":
-		return m.handleVerticalNavigationKey(msg, true)
+		model, cmd := m.handleVerticalNavigationKey(msg, true)
+		return model, cmd, false
 	case "up", "k":
-		return m.handleVerticalNavigationKey(msg, false)
+		model, cmd := m.handleVerticalNavigationKey(msg, false)
+		return model, cmd, false
 	case "ctrl+k":
-		return m.handleSearchFocusKey()
+		model, cmd := m.handleSearchFocusKey()
+		return model, cmd, false
 	case "esc", "escape":
-		return m.handleEscapeKey()
+		model, cmd := m.handleEscapeKey()
+		return model, cmd, true
+	case keyBackspace:
+		consumed := m.FocusedOn != SearchBar
+		model, cmd := m.handleBackspaceKey()
+		return model, cmd, consumed
 	case "a", "r", "s", "ctrl+l", "l", " ", "b", "n", "+", "=", "-", "m", keyLeft, keyRight, "shift+left", "shift+right", "ctrl+q", "q", keyCtrlC:
-		return m.handleActionKey(key)
+		model, cmd := m.handleActionKey(key)
+		return model, cmd, false
 	case keyTab:
-		return changeFocusMode(&m, false)
+		model := changeFocusMode(&m, false)
+		return model, nil, false
 	case keyShiftTab:
-		return changeFocusMode(&m, true)
+		model := changeFocusMode(&m, true)
+		return model, nil, false
 	case keyEnter:
-		return m.handleEnterKey()
+		model, cmd := m.handleEnterKey()
+		return model, cmd, false
 	default:
-		return m, nil
+		return m, nil, false
 	}
 }
 
@@ -1159,6 +1190,13 @@ func (m Model) handleSearchFocusKey() (Model, tea.Cmd) {
 	return m, m.Search.Focus()
 }
 
+func (m Model) handleBackspaceKey() (Model, tea.Cmd) {
+	if m.FocusedOn == SearchBar || m.MainViewMode == LyricsMode {
+		return m, nil
+	}
+	return m.navigateBack()
+}
+
 func (m Model) handleEscapeKey() (Model, tea.Cmd) {
 	if m.FocusedOn == SearchBar {
 		m.Search.Blur()
@@ -1169,23 +1207,10 @@ func (m Model) handleEscapeKey() (Model, tea.Cmd) {
 		activeList.ResetFilter()
 		return m, nil
 	}
-	if m.MainViewMode == HomePageMode && m.HomePageViewMode == HomePageContentView {
-		var items []list.Item
-		for i, section := range m.HomePageData.Sections {
-			items = append(items, types.HomePageSectionItem{
-				SectionTitle: section.Title,
-				Index:        i,
-			})
-		}
-		dims := CalculateLayoutDimensions(&m)
-		m.HomePageList = list.New(items, CustomDelegate{Model: &m}, dims.MainWidth, dims.ContentHeight-4)
-		m.HomePageList.SetShowTitle(false)
-		removeListDefaults(&m.HomePageList)
-		m.HomePageList.Title = "Home"
-		m.HomePageViewMode = HomePageSectionView
+	if m.MainViewMode == LyricsMode {
 		return m, nil
 	}
-	return m, nil
+	return m.navigateBack()
 }
 
 func (m Model) handleActionKey(key string) (Model, tea.Cmd) {
@@ -1511,6 +1536,19 @@ func (m *Model) cancelNavigation() {
 	if m.navigationCancel != nil {
 		m.navigationCancel()
 		m.navigationCancel = nil
+	}
+}
+
+func stampNavGeneration(msg tea.Msg, gen uint64) tea.Msg {
+	switch typed := msg.(type) {
+	case types.UpdatePlaylistMsg:
+		typed.Generation = gen
+		return typed
+	case types.PlaylistDetailMsg:
+		typed.Generation = gen
+		return typed
+	default:
+		return msg
 	}
 }
 
@@ -2443,6 +2481,7 @@ func (m Model) fetchHomePage() (Model, tea.Cmd) {
 }
 
 func (m Model) fetchSidebarTracks(title string, fetch func(ctx context.Context) ([]*musicpb.Song, error)) (Model, tea.Cmd) {
+	m.clearNavHistory()
 	m.cancelNavigation()
 	m.cancelLyrics()
 	gen := m.navigationGen
@@ -2504,8 +2543,10 @@ func (m Model) handleSidebarEnter() (Model, tea.Cmd) {
 
 	switch sidebarSectionForItem(item) {
 	case types.SidebarSectionHome:
+		m.clearNavHistory()
 		return m.fetchHomePage()
 	case types.SidebarSectionLibrary:
+		m.clearNavHistory()
 		m.cancelNavigation()
 		m.cancelLyrics()
 		ctx, cancel := context.WithCancel(context.Background())
@@ -2554,13 +2595,36 @@ func (m Model) handleSidebarEnter() (Model, tea.Cmd) {
 	}
 }
 
-func (m Model) navigateToDetailView(cmd tea.Cmd) (Model, tea.Cmd) {
+func (m Model) navigateToDetailView(title string, fetchFn func(ctx context.Context) tea.Msg) (Model, tea.Cmd) {
+	m.cancelNavigation()
 	m.cancelLyrics()
+	m.pushNavHistory()
+	if trimmed := strings.TrimSpace(title); trimmed != "" {
+		if m.MainViewMode == SearchResultMode {
+			m.BreadcrumbItems = []types.Breadcrumb{{Name: "Search"}, {Name: trimmed}}
+		} else {
+			m.BreadcrumbItems = append(slices.Clone(m.BreadcrumbItems), types.Breadcrumb{Name: trimmed})
+		}
+	}
 	m.MainViewMode = NormalMode
 	m.NormalViewKind = NormalViewDefault
 	m.FocusedOn = MainView
+	m.IsOnPagination = false
+	m.PaginationInfo = nil
+	m.IsSearchLoading = true
+	gen := m.navigationGen
+	ctx, cancel := context.WithCancel(context.Background())
+	m.navigationCancel = cancel
+	fetchCmd := func() tea.Msg {
+		defer cancel()
+		msg := fetchFn(ctx)
+		if ctx.Err() != nil {
+			return nil
+		}
+		return stampNavGeneration(msg, gen)
+	}
 	updateDelegate(&m)
-	return m, tea.Batch(cmd, SendLoadingCmd())
+	return m, fetchCmd
 }
 
 func appendToPlayHistory(model *Model, track *types.PlaylistTrackObject) {
@@ -2648,9 +2712,12 @@ func (m Model) handleHomePageEnter() (Model, tea.Cmd) {
 		if !ok {
 			return m, nil
 		}
+		m.cancelNavigation()
+		gen := m.navigationGen
 		cmd := func() tea.Msg {
-			return types.UpdateHomePageContentMsg{Item: item}
+			return types.UpdateHomePageContentMsg{Item: item, Generation: gen}
 		}
+		m.pushNavHistory()
 		m.BreadcrumbItems = append(m.BreadcrumbItems, types.Breadcrumb{Name: item.SectionTitle, Icon: ""})
 		return m, cmd
 	}
@@ -2724,31 +2791,18 @@ func (m Model) handleHomePageEnter() (Model, tea.Cmd) {
 				browseID = item.PlaylistID
 			}
 			m.PendingContextName = item.ItemTitle
-			return m.navigateToDetailView(m.getAlbumTracks(browseID))
+			return m.navigateToDetailView(item.ItemTitle, func(ctx context.Context) tea.Msg {
+				return m.fetchAlbumTracks(ctx, browseID)
+			})
 		}
 		playlistID := item.PlaylistID
 		if playlistID == "" {
 			playlistID = item.BrowseID
 		}
 		m.PendingContextName = item.ItemTitle
-		m.cancelLyrics()
-		playlistDetailMsg := func() tea.Msg {
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			playlistItems, err := m.YtMusicClient.GetPlaylistItems(ctx, &musicpb.GetPlaylistItemsRequest{
-				PlaylistId: playlistID,
-			})
-			var plResp *musicpb.GetPlaylistItemsResponse
-			if playlistItems != nil {
-				plResp = playlistItems
-			}
-			return types.PlaylistDetailMsg{
-				Playlist: plResp,
-				Err:      err,
-			}
-		}
-		m.BreadcrumbItems = append(m.BreadcrumbItems, types.Breadcrumb{Name: item.ItemTitle, Icon: ""})
-		return m, tea.Batch(SendLoadingCmd(), playlistDetailMsg)
+		return m.navigateToDetailView(item.ItemTitle, func(ctx context.Context) tea.Msg {
+			return m.fetchPlaylistDetail(ctx, playlistID)
+		})
 	}
 
 	return m, nil
@@ -2776,25 +2830,41 @@ func (m Model) handleSelectedMainViewItem(item any) (Model, tea.Cmd) {
 	case types.SearchResultSongItem:
 		return m.handleSearchResultSongItemEnter(selectedItem)
 	case types.SearchResultPlaylistItem:
+		title := ""
 		if selectedItem.SearchResultPlaylist != nil {
-			m.PendingContextName = selectedItem.SearchResultPlaylist.Title
+			title = selectedItem.SearchResultPlaylist.Title
+			m.PendingContextName = title
 		}
-		return m.navigateToDetailView(m.getPlaylistItems(selectedItem.BrowseId))
+		return m.navigateToDetailView(title, func(ctx context.Context) tea.Msg {
+			return m.fetchPlaylistItems(ctx, selectedItem.BrowseId)
+		})
 	case types.SearchResultAlbumItem:
+		title := ""
 		if selectedItem.SearchResultAlbum != nil {
-			m.PendingContextName = selectedItem.SearchResultAlbum.Title
+			title = selectedItem.SearchResultAlbum.Title
+			m.PendingContextName = title
 		}
-		return m.navigateToDetailView(m.getAlbumTracks(selectedItem.BrowseId))
+		return m.navigateToDetailView(title, func(ctx context.Context) tea.Msg {
+			return m.fetchAlbumTracks(ctx, selectedItem.BrowseId)
+		})
 	case types.SearchResultArtistItem:
+		title := ""
 		if selectedItem.SearchResultArtist != nil {
-			m.PendingContextName = selectedItem.SearchResultArtist.Name
+			title = selectedItem.SearchResultArtist.Name
+			m.PendingContextName = title
 		}
-		return m.navigateToDetailView(m.getArtistTracks(selectedItem.BrowseId))
+		return m.navigateToDetailView(title, func(ctx context.Context) tea.Msg {
+			return m.fetchArtistTracks(ctx, selectedItem.BrowseId)
+		})
 	case types.SearchResultPodcastItem:
+		title := ""
 		if selectedItem.SearchResultPodcast != nil {
-			m.PendingContextName = selectedItem.SearchResultPodcast.Title
+			title = selectedItem.SearchResultPodcast.Title
+			m.PendingContextName = title
 		}
-		return m.navigateToDetailView(m.getPlaylistItems(selectedItem.BrowseId))
+		return m.navigateToDetailView(title, func(ctx context.Context) tea.Msg {
+			return m.fetchPlaylistItems(ctx, selectedItem.BrowseId)
+		})
 	case types.SearchResultEpisodeItem:
 		return m.playStandaloneTrack(types.PlaylistTrackObject{
 			Track: &musicpb.Song{
@@ -2804,35 +2874,59 @@ func (m Model) handleSelectedMainViewItem(item any) (Model, tea.Cmd) {
 			},
 		})
 	case types.PlaylistItem:
+		title := ""
 		if selectedItem.Playlist != nil {
-			m.PendingContextName = selectedItem.Playlist.Title
+			title = selectedItem.Playlist.Title
+			m.PendingContextName = title
 		}
-		return m.navigateToDetailView(m.getPlaylistItems(selectedItem.PlaylistId))
+		return m.navigateToDetailView(title, func(ctx context.Context) tea.Msg {
+			return m.fetchPlaylistItems(ctx, selectedItem.PlaylistId)
+		})
 	case types.AlbumItem:
+		title := ""
 		if selectedItem.Album != nil {
-			m.PendingContextName = selectedItem.Album.Title
+			title = selectedItem.Album.Title
+			m.PendingContextName = title
 		}
-		return m.navigateToDetailView(m.getAlbumTracks(selectedItem.BrowseId))
+		return m.navigateToDetailView(title, func(ctx context.Context) tea.Msg {
+			return m.fetchAlbumTracks(ctx, selectedItem.BrowseId)
+		})
 	case types.ArtistItem:
+		title := ""
 		if selectedItem.Artist != nil {
-			m.PendingContextName = selectedItem.Artist.Name
+			title = selectedItem.Artist.Name
+			m.PendingContextName = title
 		}
-		return m.navigateToDetailView(m.getArtistTracks(selectedItem.Id))
+		return m.navigateToDetailView(title, func(ctx context.Context) tea.Msg {
+			return m.fetchArtistTracks(ctx, selectedItem.Id)
+		})
 	case types.FollowedArtistItem:
+		title := ""
 		if selectedItem.FollowedArtist != nil {
-			m.PendingContextName = selectedItem.FollowedArtist.Name
+			title = selectedItem.FollowedArtist.Name
+			m.PendingContextName = title
 		}
-		return m.navigateToDetailView(m.getArtistTracks(selectedItem.ChannelId))
+		return m.navigateToDetailView(title, func(ctx context.Context) tea.Msg {
+			return m.fetchArtistTracks(ctx, selectedItem.ChannelId)
+		})
 	case types.LibraryChannelItem:
+		title := ""
 		if selectedItem.LibraryChannel != nil {
-			m.PendingContextName = selectedItem.LibraryChannel.Name
+			title = selectedItem.LibraryChannel.Name
+			m.PendingContextName = title
 		}
-		return m.navigateToDetailView(m.getArtistTracks(selectedItem.BrowseId))
+		return m.navigateToDetailView(title, func(ctx context.Context) tea.Msg {
+			return m.fetchArtistTracks(ctx, selectedItem.BrowseId)
+		})
 	case types.PodcastItem:
+		title := ""
 		if selectedItem.Podcast != nil {
-			m.PendingContextName = selectedItem.Podcast.Title
+			title = selectedItem.Podcast.Title
+			m.PendingContextName = title
 		}
-		return m.navigateToDetailView(m.getPlaylistItems(selectedItem.PodcastId))
+		return m.navigateToDetailView(title, func(ctx context.Context) tea.Msg {
+			return m.fetchPlaylistItems(ctx, selectedItem.PodcastId)
+		})
 	case types.SongRelatedContentItem:
 		return m.handleRelatedContentItemEnter(selectedItem)
 	case types.LofiStreamItem:
@@ -2990,17 +3084,25 @@ func (m Model) handleRelatedContentItemEnter(selectedItem types.SongRelatedConte
 		m, cmd := m.PlaySelectedMusic(playlistTrack)
 		return m, tea.Batch(cmd, relatedSongsCmd)
 	case selectedItem.ContentType == "artist" || strings.HasPrefix(selectedItem.BrowseId, "UC") || selectedItem.Subscribers != "":
-		return m.navigateToDetailView(m.getArtistTracks(selectedItem.BrowseId))
+		return m.navigateToDetailView(m.PendingContextName, func(ctx context.Context) tea.Msg {
+			return m.fetchArtistTracks(ctx, selectedItem.BrowseId)
+		})
 	case selectedItem.ContentType == "album" || strings.HasPrefix(selectedItem.BrowseId, "MPRE"):
-		return m.navigateToDetailView(m.getAlbumTracks(selectedItem.BrowseId))
+		return m.navigateToDetailView(m.PendingContextName, func(ctx context.Context) tea.Msg {
+			return m.fetchAlbumTracks(ctx, selectedItem.BrowseId)
+		})
 	case selectedItem.ContentType == "playlist" || (selectedItem.PlaylistId != "" && selectedItem.ContentType == ""):
 		playlistID := selectedItem.PlaylistId
 		if playlistID == "" {
 			playlistID = selectedItem.BrowseId
 		}
-		return m.navigateToDetailView(m.getPlaylistItems(playlistID))
+		return m.navigateToDetailView(m.PendingContextName, func(ctx context.Context) tea.Msg {
+			return m.fetchPlaylistItems(ctx, playlistID)
+		})
 	case selectedItem.BrowseId != "":
-		return m.navigateToDetailView(m.getArtistTracks(selectedItem.BrowseId))
+		return m.navigateToDetailView(m.PendingContextName, func(ctx context.Context) tea.Msg {
+			return m.fetchArtistTracks(ctx, selectedItem.BrowseId)
+		})
 	default:
 		return m, nil
 	}
@@ -3008,8 +3110,11 @@ func (m Model) handleRelatedContentItemEnter(selectedItem types.SongRelatedConte
 
 func (m Model) handleSearchBarEnter() (Model, tea.Cmd) {
 	m.cancelLyrics()
+	m.cancelNavigation()
+	m.clearNavHistory()
 	query := m.Search.Value()
 	if query == m.SearchQuery && len(m.SearchResult.Items()) > 0 {
+		m.IsSearchLoading = false
 		m.MainViewMode = SearchResultMode
 		m.Search.Blur()
 		m.FocusedOn = MainView
@@ -3017,7 +3122,6 @@ func (m Model) handleSearchBarEnter() (Model, tea.Cmd) {
 		return m, nil
 	}
 
-	m.cancelNavigation()
 	ctx, cancel := context.WithCancel(context.Background())
 	m.navigationCancel = cancel
 
@@ -3074,88 +3178,96 @@ func (m Model) handleSearchBarEnter() (Model, tea.Cmd) {
 	return m, tea.Batch(loadingCmd, searchingCmd)
 }
 
-func (m Model) getArtistTracks(artistID string) tea.Cmd {
-	return func() tea.Msg {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		artistSongs, err := m.YtMusicClient.GetArtistTopTracks(ctx, &musicpb.GetArtistTopTracksRequest{
-			ChannelId: artistID,
-		})
-		if err != nil {
+func (m Model) fetchArtistTracks(ctx context.Context, artistID string) tea.Msg {
+	artistSongs, err := m.YtMusicClient.GetArtistTopTracks(ctx, &musicpb.GetArtistTopTracksRequest{
+		ChannelId: artistID,
+	})
+	if err != nil {
+		if ctx.Err() == nil {
 			slog.Error(err.Error())
-			return types.UpdatePlaylistMsg{
-				Playlist: nil,
-				Err:      err,
-			}
-		}
-		var tracks []*types.PlaylistTrackObject
-		for _, track := range artistSongs.Tracks {
-			tracks = append(tracks, &types.PlaylistTrackObject{
-				Track: track,
-			})
 		}
 		return types.UpdatePlaylistMsg{
-			Playlist: tracks,
-			Err:      nil,
+			Playlist: nil,
+			Err:      err,
 		}
+	}
+	var tracks []*types.PlaylistTrackObject
+	for _, track := range artistSongs.Tracks {
+		tracks = append(tracks, &types.PlaylistTrackObject{
+			Track: track,
+		})
+	}
+	return types.UpdatePlaylistMsg{
+		Playlist: tracks,
+		Err:      nil,
 	}
 }
 
-func (m Model) getAlbumTracks(albumID string) tea.Cmd {
-	return func() tea.Msg {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		albumResp, err := m.YtMusicClient.GetAlbumTracks(ctx, &musicpb.GetAlbumTracksRequest{
-			BrowseId: albumID,
-		})
-		if err != nil {
+func (m Model) fetchAlbumTracks(ctx context.Context, albumID string) tea.Msg {
+	albumResp, err := m.YtMusicClient.GetAlbumTracks(ctx, &musicpb.GetAlbumTracksRequest{
+		BrowseId: albumID,
+	})
+	if err != nil {
+		if ctx.Err() == nil {
 			slog.Error(err.Error())
-			return types.UpdatePlaylistMsg{
-				Playlist: nil,
-				Err:      err,
-			}
-		}
-		var tracks []*types.PlaylistTrackObject
-		for _, track := range albumResp.Tracks {
-			if len(track.Thumbnails) == 0 && len(albumResp.Thumbnails) > 0 {
-				track.Thumbnails = albumResp.Thumbnails
-			}
-			tracks = append(tracks, &types.PlaylistTrackObject{
-				Track: track,
-			})
 		}
 		return types.UpdatePlaylistMsg{
-			Playlist: tracks,
-			Err:      nil,
+			Playlist: nil,
+			Err:      err,
 		}
+	}
+	var tracks []*types.PlaylistTrackObject
+	for _, track := range albumResp.Tracks {
+		if len(track.Thumbnails) == 0 && len(albumResp.Thumbnails) > 0 {
+			track.Thumbnails = albumResp.Thumbnails
+		}
+		tracks = append(tracks, &types.PlaylistTrackObject{
+			Track: track,
+		})
+	}
+	return types.UpdatePlaylistMsg{
+		Playlist: tracks,
+		Err:      nil,
 	}
 }
 
-func (m Model) getPlaylistItems(playlistID string) tea.Cmd {
-	return func() tea.Msg {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		playlistItems, err := m.YtMusicClient.GetPlaylistItems(ctx, &musicpb.GetPlaylistItemsRequest{
-			PlaylistId: playlistID,
-			Limit:      100,
-		})
-		if err != nil {
+func (m Model) fetchPlaylistItems(ctx context.Context, playlistID string) tea.Msg {
+	playlistItems, err := m.YtMusicClient.GetPlaylistItems(ctx, &musicpb.GetPlaylistItemsRequest{
+		PlaylistId: playlistID,
+		Limit:      100,
+	})
+	if err != nil {
+		if ctx.Err() == nil {
 			slog.Error(err.Error())
-			return types.UpdatePlaylistMsg{
-				Playlist: nil,
-				Err:      err,
-			}
-		}
-		var tracks []*types.PlaylistTrackObject
-		for _, track := range playlistItems.Tracks {
-			tracks = append(tracks, &types.PlaylistTrackObject{
-				Track: track,
-			})
 		}
 		return types.UpdatePlaylistMsg{
-			Playlist: tracks,
-			Err:      nil,
+			Playlist: nil,
+			Err:      err,
 		}
+	}
+	var tracks []*types.PlaylistTrackObject
+	for _, track := range playlistItems.Tracks {
+		tracks = append(tracks, &types.PlaylistTrackObject{
+			Track: track,
+		})
+	}
+	return types.UpdatePlaylistMsg{
+		Playlist: tracks,
+		Err:      nil,
+	}
+}
+
+func (m Model) fetchPlaylistDetail(ctx context.Context, playlistID string) tea.Msg {
+	playlistItems, err := m.YtMusicClient.GetPlaylistItems(ctx, &musicpb.GetPlaylistItemsRequest{
+		PlaylistId: playlistID,
+	})
+	var plResp *musicpb.GetPlaylistItemsResponse
+	if playlistItems != nil {
+		plResp = playlistItems
+	}
+	return types.PlaylistDetailMsg{
+		Playlist: plResp,
+		Err:      err,
 	}
 }
 
@@ -3249,7 +3361,7 @@ func (m Model) PlaySelectedMusic(selectedMusic types.PlaylistTrackObject) (Model
 	return m, tea.Batch(cmds...)
 }
 
-func changeFocusMode(model *Model, shift bool) (Model, tea.Cmd) {
+func changeFocusMode(model *Model, shift bool) Model {
 	var next, prev FocusedOn
 	switch model.FocusedOn {
 	case SideView:
@@ -3271,10 +3383,10 @@ func changeFocusMode(model *Model, shift bool) (Model, tea.Cmd) {
 			} else {
 				model.FocusedOn = SideView
 			}
-			return *model, nil
+			return *model
 		}
 		model.FocusedOn = SideView
-		return *model, nil
+		return *model
 	}
 
 	if shift {
@@ -3284,7 +3396,7 @@ func changeFocusMode(model *Model, shift bool) (Model, tea.Cmd) {
 	}
 
 	updateDelegate(model)
-	return *model, nil
+	return *model
 }
 
 func updateDelegate(model *Model) {

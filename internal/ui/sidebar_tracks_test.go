@@ -203,6 +203,20 @@ func TestSidebarTracks_SwitchingCancelsInFlightRequest(t *testing.T) {
 	assert.Equal(t, 0, client.savedCalls)
 }
 
+func TestSidebarTracks_ClearsNavHistory(t *testing.T) {
+	for _, section := range []types.SidebarSection{types.SidebarSectionLikedSongs, types.SidebarSectionHistory} {
+		t.Run(string(section), func(t *testing.T) {
+			model := newSidebarTracksModel(&stubMusicClient{})
+			model.pushNavHistory()
+			require.NotEmpty(t, model.navHistory)
+
+			selectSidebarSection(t, &model.SideBarList, section)
+			model, _ = model.handleSidebarEnter()
+			assert.Empty(t, model.navHistory)
+		})
+	}
+}
+
 func TestSidebarTracks_IgnoresStaleUpdatePlaylistMsg(t *testing.T) {
 	client := &stubMusicClient{}
 	model := newSidebarTracksModel(client)

@@ -180,6 +180,7 @@ func (m Model) playMatchedLofiStream(streams []lofi.Stream, contextTracks []*typ
 }
 
 func (m Model) enterLofiStreamView() (Model, []lofi.Stream, []*types.PlaylistTrackObject, []tea.Cmd) {
+	m.clearNavHistory()
 	m.cancelNavigation()
 	m.cancelLyrics()
 

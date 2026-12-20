@@ -549,6 +549,9 @@ func renderPlayerControls(model *Model) string {
 				hint("enter", "play"),
 				hint("a", "queue"),
 			)
+			if model.canNavigateBack() {
+				parts = append(parts, hint("bksp", "back"))
+			}
 			appendFilterAndTrackHints()
 			parts = append(parts,
 				hint("tab", "queue"),
