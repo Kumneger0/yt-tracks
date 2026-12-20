@@ -739,6 +739,8 @@ func helpModalBodyLines() []string {
 		sectionStyle.Render("Navigation & Focus"),
 		row("Tab / Shift+Tab", "Cycle focus between panes"),
 		row("Ctrl+k", "Focus search bar"),
+		row("f / F / 1-6", "Switch search filter tab"),
+		row("Ctrl+f", "Cycle search filter (in search)"),
 		row("/", "Filter current list"),
 		row("j/k or ↑/↓", "Move in list / scroll lyrics"),
 		row("Enter", "Play track / open item"),

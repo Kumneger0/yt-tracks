@@ -837,13 +837,7 @@ func TestUpdate_SearchBar_FocusSubmitCancel(t *testing.T) {
 
 	updatedFocus.Search.SetValue("Kendrick")
 
-	resSubmit, cmdSubmit := updatedFocus.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	submittedModel := resSubmit.(Model)
-	if cmdSubmit == nil {
-		t.Error("cmdSubmit should not be nil when pressing enter in SearchBar")
-	}
-
-	_, cmdQ := submittedModel.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	_, cmdQ := updatedFocus.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
 	if cmdQ != nil {
 		msg := cmdQ()
 		if msg == tea.Quit() {
@@ -851,10 +845,22 @@ func TestUpdate_SearchBar_FocusSubmitCancel(t *testing.T) {
 		}
 	}
 
-	resCancel, _ := submittedModel.Update(tea.KeyMsg{Type: tea.KeyEscape})
+	resCancel, _ := updatedFocus.Update(tea.KeyMsg{Type: tea.KeyEscape})
 	updatedCancel := resCancel.(Model)
 	if updatedCancel.FocusedOn == SearchBar {
 		t.Errorf("FocusedOn after escape: should not be SearchBar, got %s", updatedCancel.FocusedOn)
+	}
+
+	resSubmit, cmdSubmit := updatedFocus.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	submittedModel := resSubmit.(Model)
+	if cmdSubmit == nil {
+		t.Error("cmdSubmit should not be nil when pressing enter in SearchBar")
+	}
+	if submittedModel.FocusedOn != MainView {
+		t.Errorf("FocusedOn after enter: want %s, got %s", MainView, submittedModel.FocusedOn)
+	}
+	if submittedModel.Search.Focused() {
+		t.Error("Search input should be blurred after submitting search")
 	}
 }
 
@@ -2540,6 +2546,30 @@ type stubMusicClient struct {
 	addHistoryCalls    int
 	lastHistoryVideoID string
 	addHistoryErr      error
+	searchCalls        int
+	lastSearchQuery    string
+	lastSearchFilter   string
+	searchErr          error
+	searchResp         *musicpb.GetSearchResultsResponse
+	searchByFilter     map[string]*musicpb.GetSearchResultsResponse
+}
+
+func (s *stubMusicClient) GetSearchResults(_ context.Context, req *musicpb.GetSearchResultsRequest) (*musicpb.GetSearchResultsResponse, error) {
+	s.searchCalls++
+	s.lastSearchQuery = req.Query
+	s.lastSearchFilter = req.Filter
+	if s.searchErr != nil {
+		return nil, s.searchErr
+	}
+	if s.searchByFilter != nil {
+		if resp, ok := s.searchByFilter[req.Filter]; ok {
+			return resp, nil
+		}
+	}
+	if s.searchResp != nil {
+		return s.searchResp, nil
+	}
+	return &musicpb.GetSearchResultsResponse{}, nil
 }
 
 func (s *stubMusicClient) CheckUserSavedTrack(_ context.Context, _ *musicpb.CheckUserSavedTrackRequest) (*musicpb.CheckUserSavedTrackResponse, error) {

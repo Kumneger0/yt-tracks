@@ -64,9 +64,23 @@ type LofiDirectoryLoadedMsg struct {
 	Err   error
 }
 
+type SearchFilter string
+
+const (
+	SearchFilterAll       SearchFilter = ""
+	SearchFilterSongs     SearchFilter = "songs"
+	SearchFilterAlbums    SearchFilter = "albums"
+	SearchFilterArtists   SearchFilter = "artists"
+	SearchFilterPlaylists SearchFilter = "playlists"
+	SearchFilterPodcasts  SearchFilter = "podcasts"
+)
+
 type SearchResultMsg struct {
-	Result *SearchResponse
-	Err    error
+	Result     *SearchResponse
+	Err        error
+	Generation uint64
+	Query      string
+	Filter     SearchFilter
 }
 
 type PythonBackendHealthResponseMsg struct {

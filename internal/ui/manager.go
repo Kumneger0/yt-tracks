@@ -53,7 +53,8 @@ func (m Manager) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	if m.State == Foreground {
-		if _, isKey := message.(tea.KeyMsg); isKey {
+		switch message.(type) {
+		case tea.KeyMsg, tea.MouseMsg:
 			var fgCmd tea.Cmd
 			m.Foreground, fgCmd = m.Foreground.Update(message)
 			return m, fgCmd
