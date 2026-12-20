@@ -609,3 +609,147 @@ func TestFilter_RightColumnAndLoadingGuards(t *testing.T) {
 	loadingModel, _ = sendKey(loadingModel, "/")
 	assert.False(t, loadingModel.SelectedPlayListItems.SettingFilter())
 }
+
+func collectFilterMsgs(cmd tea.Cmd) []listFilterMsg {
+	var collected []listFilterMsg
+	queue := []tea.Cmd{cmd}
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		msg, ok := runCmdWithTimeout(current)
+		if !ok {
+			continue
+		}
+		if batch, isBatch := msg.(tea.BatchMsg); isBatch {
+			queue = append(queue, batch...)
+			continue
+		}
+		if filterMsg, isFilter := msg.(listFilterMsg); isFilter {
+			collected = append(collected, filterMsg)
+		}
+	}
+	return collected
+}
+
+func TestFilter_StaleFilterMatchesDiscardedAfterClear(t *testing.T) {
+	model := makeFilterTestModel()
+	model.FocusedOn = QueueList
+	model.RightColumnMode = RightColumnQueue
+	trackAlpha := makeTrack("a1", "Alpha Track", "One")
+	trackZulu := makeTrack("z1", "Zulu Track", "Two")
+	trackZinc := makeTrack("z2", "Zinc Track", "Three")
+	model.Queue.AddTrack(&trackAlpha)
+	model.Queue.AddTrack(&trackZulu)
+	model.Queue.AddTrack(&trackZinc)
+	model.SyncQueueList()
+
+	// Type /z, capture async listFilterMsg before applying it.
+	model, _ = sendKey(model, "/")
+	model, typeCmd := sendKey(model, "z")
+	staleMsgs := collectFilterMsgs(typeCmd)
+	require.NotEmpty(t, staleMsgs)
+
+	// Cancel filter with Esc, select Alpha (row 1).
+	model, _ = sendKey(model, "esc")
+	require.Equal(t, list.Unfiltered, model.QueueList.FilterState())
+	model, _ = sendKey(model, "down")
+	require.Equal(t, 1, model.QueueList.GlobalIndex())
+
+	// Deliver stale match result after filter was cleared.
+	for _, stale := range staleMsgs {
+		updated, _ := model.Update(stale)
+		model = updated.(Model)
+	}
+	assert.Equal(t, 1, model.QueueList.GlobalIndex())
+
+	// Remove must delete Alpha, not Zulu/Zinc.
+	model, rmCmd := sendKey(model, "r")
+	model, _ = execCmds(model, rmCmd)
+	remaining := model.Queue.AllTracks()
+	require.Len(t, remaining, 2)
+	assert.Equal(t, "z1", remaining[0].Track.VideoId)
+	assert.Equal(t, "z2", remaining[1].Track.VideoId)
+}
+
+func TestFilter_QueueRemoveContextTrackWithNonEmptyUserQueue(t *testing.T) {
+	model := makeFilterTestModel()
+	model.FocusedOn = QueueList
+	model.RightColumnMode = RightColumnQueue
+	queued := makeTrack("uq1", "Queued Song", "One")
+	ctxOne := makeTrack("c1", "Context Jazz One", "Miles")
+	ctxTwo := makeTrack("c2", "Context Rock Two", "Led")
+	model.Queue.AddTrack(&queued)
+	model.SetPlaybackContext([]*types.PlaylistTrackObject{&ctxOne, &ctxTwo}, "Mix", 0)
+	model.SyncQueueList()
+
+	// Filter to a context track while user queue is non-empty.
+	model, _ = sendKey(model, "/")
+	model = typeAndDrain(model, "jazz")
+	model, _ = sendKey(model, "enter")
+	require.True(t, model.QueueList.IsFiltered())
+	require.Len(t, model.QueueList.VisibleItems(), 1)
+
+	// Single press of r must remove the context track and keep the user queue intact.
+	model, rmCmd := sendKey(model, "r")
+	model, _ = execCmds(model, rmCmd)
+	require.Equal(t, 1, model.Queue.Len())
+	assert.Equal(t, "uq1", model.Queue.AllTracks()[0].Track.VideoId)
+	require.Len(t, model.PlaybackContext, 1)
+	assert.Equal(t, "c2", model.PlaybackContext[0].Track.VideoId)
+}
+
+func TestFilter_RefreshRecalculatesPaginationAndRestoresLofiSelection(t *testing.T) {
+	// Async SyncQueueList refresh recalculates pagination when FilterApplied.
+	queueModel := makeFilterTestModel()
+	queueModel.FocusedOn = QueueList
+	queueModel.RightColumnMode = RightColumnQueue
+	queueModel.QueueList.SetSize(30, 5)
+	for _, id := range []string{"q1", "q2"} {
+		track := makeTrack(id, "Match "+id, "Artist")
+		queueModel.Queue.AddTrack(&track)
+	}
+	queueModel.SyncQueueList()
+	queueModel.QueueList.SetFilterText("match")
+	require.Equal(t, 1, queueModel.QueueList.Paginator.TotalPages)
+
+	for _, id := range []string{"q3", "q4", "q5", "q6"} {
+		track := makeTrack(id, "Match "+id, "Artist")
+		queueModel.Queue.AddTrack(&track)
+	}
+	syncCmd := queueModel.SyncQueueList()
+	queueModel, _ = execCmds(queueModel, syncCmd)
+	assert.Greater(t, queueModel.QueueList.Paginator.TotalPages, 1)
+
+	// Lofi directory reload with FilterApplied recalculates pagination and restores selected ID.
+	lofiModel := makeFilterTestModel()
+	lofiModel, _ = lofiModel.openLofiStreamView()
+	lofiModel.LofiDirectoryLoading = false
+	lofiModel.SelectedPlayListItems.SetSize(40, 2)
+
+	lofiModel, _ = sendKey(lofiModel, "/")
+	lofiModel = typeAndDrain(lofiModel, "chill")
+	lofiModel, _ = sendKey(lofiModel, "enter")
+	require.True(t, lofiModel.SelectedPlayListItems.IsFiltered())
+	require.GreaterOrEqual(t, len(lofiModel.SelectedPlayListItems.VisibleItems()), 2)
+
+	// Move to second matching station and record its ID.
+	lofiModel, _ = sendKey(lofiModel, "down")
+	selectedBefore, isLofiBefore := lofiModel.SelectedPlayListItems.SelectedItem().(types.LofiStreamItem)
+	require.True(t, isLofiBefore)
+
+	// Reload directory with higher-voted stations inserted ahead of existing matches.
+	lofiModel, reloadCmd := lofiModel.handleLofiDirectoryLoaded(types.LofiDirectoryLoadedMsg{
+		Items: []types.LofiStreamItem{
+			{ID: "top-chill-1", Name: "Top Chill 1", Description: "chill beats", URL: "https://example.com/1", Votes: 500},
+			{ID: "top-chill-2", Name: "Top Chill 2", Description: "chill vibes", URL: "https://example.com/2", Votes: 400},
+			{ID: "top-chill-3", Name: "Top Chill 3", Description: "chill lofi", URL: "https://example.com/3", Votes: 300},
+		},
+	})
+	lofiModel, _ = execCmds(lofiModel, reloadCmd)
+
+	assert.True(t, lofiModel.SelectedPlayListItems.IsFiltered())
+	assert.Greater(t, lofiModel.SelectedPlayListItems.Paginator.TotalPages, 1)
+	selectedAfter, ok := lofiModel.SelectedPlayListItems.SelectedItem().(types.LofiStreamItem)
+	require.True(t, ok)
+	assert.Equal(t, selectedBefore.ID, selectedAfter.ID)
+}
