@@ -108,7 +108,20 @@ func (m *Model) applyLofiStreamList(streams []lofi.Stream, preserveSelection boo
 
 	var setItemsCmd tea.Cmd
 	if m.NormalViewKind == NormalViewLofi {
-		setItemsCmd = wrapListCmd(listTargetPlaylist, m.SelectedPlayListItems.SetItems(items))
+		if m.SelectedPlayListItems.FilterState() == list.FilterApplied {
+			m.SelectedPlayListItems.SetItems(items)
+			m.SelectedPlayListItems.SetFilterText(m.SelectedPlayListItems.FilterValue())
+			if selectedID != "" {
+				for visibleIdx, listItem := range m.SelectedPlayListItems.VisibleItems() {
+					if streamItem, ok := listItem.(types.LofiStreamItem); ok && streamItem.ID == selectedID {
+						m.SelectedPlayListItems.Select(visibleIdx)
+						break
+					}
+				}
+			}
+		} else {
+			setItemsCmd = wrapListCmd(listTargetPlaylist, m.SelectedPlayListItems.SetItems(items))
+		}
 	} else {
 		dims := CalculateLayoutDimensions(m)
 		m.SelectedPlayListItems = list.New(items, CustomDelegate{Model: m}, dims.MainWidth, dims.ContentHeight-4)

@@ -756,8 +756,12 @@ func isInputMessage(msg tea.Msg) bool {
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if filterMsg, ok := msg.(listFilterMsg); ok {
-		if targetList := m.listByTarget(filterMsg.target); targetList != nil {
+		if targetList := m.listByTarget(filterMsg.target); targetList != nil && targetList.FilterState() != list.Unfiltered {
 			updated, cmd := targetList.Update(filterMsg.msg)
+			updated.SetSize(updated.Width(), updated.Height())
+			if visible := len(updated.VisibleItems()); visible > 0 && updated.Index() >= visible {
+				updated.Select(visible - 1)
+			}
 			*targetList = updated
 			return m, wrapListCmd(filterMsg.target, cmd)
 		}
@@ -1265,8 +1269,8 @@ func (m *Model) removeTrackFromQueue() (Model, tea.Cmd) {
 			if trackIdx >= 0 && trackIdx < len(userQueueTracks) {
 				shouldIRemoveFromPlaybackContext = false
 				m.Queue.RemoveTrackAtIndex(trackIdx)
+				cmd = m.SyncQueueList()
 			}
-			cmd = m.SyncQueueList()
 		}
 
 		if shouldIRemoveFromPlaybackContext {
@@ -3203,6 +3207,9 @@ func updateFocusedComponent(model *Model, msg tea.Msg) (Model, tea.Cmd) {
 	default:
 		if target := model.focusedListTarget(); target != listTargetNone {
 			if targetList := model.listByTarget(target); targetList != nil {
+				if _, isFilterMatches := msg.(list.FilterMatchesMsg); isFilterMatches && targetList.FilterState() == list.Unfiltered {
+					return *model, nil
+				}
 				updated, listCmd := targetList.Update(msg)
 				*targetList = updated
 				return *model, wrapListCmd(target, listCmd)
