@@ -183,24 +183,107 @@ func TestSidebarTracks_SwitchingCancelsInFlightRequest(t *testing.T) {
 		historyTracks: []*musicpb.Song{{VideoId: "h1", Title: "Recent"}},
 	}
 	model := newSidebarTracksModel(client)
+	model.IsOnPagination = true
+	model.PaginationInfo = &types.PaginationInfo{NextItemID: "pl-1", NextPageURLType: types.NextPageURLTypeUserSavedItems}
 	selectSidebarSection(t, &model.SideBarList, types.SidebarSectionLikedSongs)
 
 	model, likedCmd := model.handleSidebarEnter()
 	require.NotNil(t, likedCmd)
+	assert.True(t, model.IsSearchLoading)
+	assert.False(t, model.IsOnPagination)
+	assert.Nil(t, model.PaginationInfo)
 
 	// Switch to History before Liked Songs command executes.
 	selectSidebarSection(t, &model.SideBarList, types.SidebarSectionHistory)
 	model, _ = model.handleSidebarEnter()
+	assert.True(t, model.IsSearchLoading)
 	assert.Equal(t, TitleHistory, model.PendingContextName)
 
-	// Running the superseded Liked Songs command should see canceled context and return nil.
-	for _, msg := range collectBatchMsgs(likedCmd) {
-		if _, isLoading := msg.(types.SearchingMsg); isLoading {
-			continue
-		}
-		assert.Nil(t, msg)
-	}
+	// Running the superseded Liked Songs command should see canceled context and return nil
+	// (no batched SearchingMsg wrapper).
+	assert.Nil(t, likedCmd())
 	assert.Equal(t, 0, client.savedCalls)
+}
+
+func TestSidebarTracks_PaginationRepliesStampedWithNavGen(t *testing.T) {
+	client := &stubMusicClient{
+		savedTracks: []*musicpb.Song{{VideoId: "page-2", Title: "Page 2"}},
+	}
+	model := newSidebarTracksModel(client)
+	model.navigationGen = 1
+	pageCmd := getNextPageItems(&model, &types.PaginationInfo{
+		NextPageURLType: types.NextPageURLTypeUserSavedItems,
+	})
+	require.NotNil(t, pageCmd)
+
+	// Navigate to History, advancing navigationGen.
+	selectSidebarSection(t, &model.SideBarList, types.SidebarSectionHistory)
+	model, _ = model.handleSidebarEnter()
+	model.SelectedPlayListItems.Title = TitleHistory
+
+	pageMsg := pageCmd()
+	updated, _ := model.Update(pageMsg)
+	after := updated.(Model)
+	assert.True(t, after.IsSearchLoading)
+	assert.Equal(t, TitleHistory, after.SelectedPlayListItems.Title)
+	assert.Empty(t, after.SelectedPlayListItems.Items())
+}
+
+func TestSidebarTracks_IgnoresStaleHomeAndLibraryMsgs(t *testing.T) {
+	model := newSidebarTracksModel(&stubMusicClient{})
+	model.IsSearchLoading = true
+	model.MainViewMode = NormalMode
+	model.SelectedPlayListItems.Title = TitleHistory
+	model.navigationGen = 5
+
+	afterHome, homeCmd := model.Update(types.HomePageResponseMsg{
+		Generation: 4,
+		Response:   &musicpb.GetHomePageResponse{},
+	})
+	homeModel := afterHome.(Model)
+	assert.Nil(t, homeCmd)
+	assert.True(t, homeModel.IsSearchLoading)
+	assert.Equal(t, NormalMode, homeModel.MainViewMode)
+
+	afterLib, libCmd := homeModel.Update(types.GetLibraryMsg{
+		Generation: 4,
+		Result:     &musicpb.GetLibraryResponse{},
+	})
+	libModel := afterLib.(Model)
+	assert.Nil(t, libCmd)
+	assert.True(t, libModel.IsSearchLoading)
+	assert.Equal(t, TitleHistory, libModel.SelectedPlayListItems.Title)
+}
+
+func TestCheckUserSavedTrackResponseMsg_IgnoresStaleOrNilTrack(t *testing.T) {
+	model := newSidebarTracksModel(&stubMusicClient{})
+
+	// Nil SelectedTrack must not panic or emit an alert.
+	updated, cmd := model.Update(types.CheckUserSavedTrackResponseMsg{VideoID: testHistoryVideoID, Saved: true})
+	assert.Nil(t, cmd)
+	assert.Nil(t, updated.(Model).SelectedTrack)
+
+	model.SelectedTrack = &SelectedTrack{
+		PlaylistTrackObject: types.PlaylistTrackObject{
+			Track: &musicpb.Song{VideoId: "track-b", Title: "Track B"},
+		},
+		isLiked: false,
+	}
+
+	// Mismatched success response must not modify isLiked.
+	updated, cmd = model.Update(types.CheckUserSavedTrackResponseMsg{VideoID: "track-a", Saved: true})
+	assert.Nil(t, cmd)
+	assert.False(t, updated.(Model).SelectedTrack.isLiked)
+
+	// Mismatched error response must not emit an alert.
+	updated, cmd = model.Update(types.CheckUserSavedTrackResponseMsg{VideoID: "track-a", Err: errors.New("stale error")})
+	assert.Nil(t, cmd)
+	assert.False(t, updated.(Model).SelectedTrack.isLiked)
+
+	// Matching response updates isLiked.
+	updated, cmd = model.Update(types.CheckUserSavedTrackResponseMsg{VideoID: "track-b", Saved: true})
+	assert.Nil(t, cmd)
+	assert.True(t, updated.(Model).SelectedTrack.isLiked)
 }
 
 func TestSidebarTracks_ClearsNavHistory(t *testing.T) {

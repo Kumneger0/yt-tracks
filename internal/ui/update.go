@@ -412,13 +412,15 @@ func (m Model) handleSearchAndDownloadMusicMessage(msg types.SearchAndDownloadMu
 			})
 			if err != nil {
 				return types.CheckUserSavedTrackResponseMsg{
-					Saved: false,
-					Err:   err,
+					VideoID: videoID,
+					Saved:   false,
+					Err:     err,
 				}
 			}
 			return types.CheckUserSavedTrackResponseMsg{
-				Saved: resp.IsSaved,
-				Err:   err,
+				VideoID: videoID,
+				Saved:   resp.IsSaved,
+				Err:     err,
 			}
 		}
 	}
@@ -494,6 +496,9 @@ func (m Model) handleNextTrackMessage(msg types.NextTrackMsg) (tea.Model, tea.Cm
 }
 
 func (m Model) handleGetLibraryMessage(msg types.GetLibraryMsg) (tea.Model, tea.Cmd) {
+	if msg.Generation != 0 && msg.Generation != m.navigationGen {
+		return m, nil
+	}
 	m.IsSearchLoading = false
 	if msg.Err != nil {
 		if errors.Is(msg.Err, context.Canceled) {
@@ -641,6 +646,9 @@ func formatHomePageError(err error) string {
 }
 
 func (m Model) handleHomePageResponseMessage(msg types.HomePageResponseMsg) (tea.Model, tea.Cmd) {
+	if msg.Generation != 0 && msg.Generation != m.navigationGen {
+		return m, nil
+	}
 	var alertCmd tea.Cmd
 	m.IsSearchLoading = false
 	if msg.Err != nil {
@@ -938,6 +946,9 @@ func (m Model) handleSearchMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case types.NextTrackMsg:
 		return m.handleNextTrackMessage(msg)
 	case types.CheckUserSavedTrackResponseMsg:
+		if m.SelectedTrack == nil || m.SelectedTrack.Track == nil || m.SelectedTrack.Track.VideoId != msg.VideoID {
+			return m, nil
+		}
 		if msg.Err != nil {
 			slog.Error(msg.Err.Error())
 			alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
@@ -1467,6 +1478,7 @@ func (m *Model) handleLikeTrack() (Model, tea.Cmd) {
 }
 
 func getNextPageItems(model *Model, paginationInfo *types.PaginationInfo) tea.Cmd {
+	gen := model.navigationGen
 	switch paginationInfo.NextPageURLType {
 	case types.NextPageURLTypePlaylistTracks:
 		return func() tea.Msg {
@@ -1478,8 +1490,9 @@ func getNextPageItems(model *Model, paginationInfo *types.PaginationInfo) tea.Cm
 			})
 			if err != nil {
 				return types.UpdatePlaylistMsg{
-					Playlist: nil,
-					Err:      err,
+					Playlist:   nil,
+					Err:        err,
+					Generation: gen,
 				}
 			}
 			var tracks []*types.PlaylistTrackObject
@@ -1492,6 +1505,7 @@ func getNextPageItems(model *Model, paginationInfo *types.PaginationInfo) tea.Cm
 				Playlist:       tracks,
 				Err:            nil,
 				PaginationInfo: paginationInfo,
+				Generation:     gen,
 			}
 		}
 	case types.NextPageURLTypeUserSavedItems:
@@ -1503,8 +1517,9 @@ func getNextPageItems(model *Model, paginationInfo *types.PaginationInfo) tea.Cm
 			})
 			if err != nil {
 				return types.UpdatePlaylistMsg{
-					Playlist: nil,
-					Err:      err,
+					Playlist:   nil,
+					Err:        err,
+					Generation: gen,
 				}
 			}
 			var playlistItems []*types.PlaylistTrackObject
@@ -1517,6 +1532,7 @@ func getNextPageItems(model *Model, paginationInfo *types.PaginationInfo) tea.Cm
 				Playlist:       playlistItems,
 				Err:            nil,
 				PaginationInfo: paginationInfo,
+				Generation:     gen,
 			}
 		}
 	}
@@ -2460,6 +2476,7 @@ func (m Model) handleEnterKey() (Model, tea.Cmd) {
 func (m Model) fetchHomePage() (Model, tea.Cmd) {
 	m.cancelNavigation()
 	m.cancelLyrics()
+	gen := m.navigationGen
 	ctx, cancel := context.WithCancel(context.Background())
 	m.navigationCancel = cancel
 	homePageFeed := func() tea.Msg {
@@ -2473,8 +2490,9 @@ func (m Model) fetchHomePage() (Model, tea.Cmd) {
 			resp = homePage
 		}
 		return types.HomePageResponseMsg{
-			Response: resp,
-			Err:      err,
+			Response:   resp,
+			Err:        err,
+			Generation: gen,
 		}
 	}
 	return m, tea.Batch(SendLoadingCmd(), homePageFeed)
@@ -2484,6 +2502,9 @@ func (m Model) fetchSidebarTracks(title string, fetch func(ctx context.Context) 
 	m.clearNavHistory()
 	m.cancelNavigation()
 	m.cancelLyrics()
+	m.IsOnPagination = false
+	m.PaginationInfo = nil
+	m.IsSearchLoading = true
 	gen := m.navigationGen
 	ctx, cancel := context.WithCancel(context.Background())
 	m.navigationCancel = cancel
@@ -2510,7 +2531,7 @@ func (m Model) fetchSidebarTracks(title string, fetch func(ctx context.Context) 
 		}
 		return types.UpdatePlaylistMsg{Playlist: tracks, Generation: gen}
 	}
-	return m, tea.Batch(SendLoadingCmd(), fetchCmd)
+	return m, fetchCmd
 }
 
 func sidebarSectionForItem(item types.SidebarItem) types.SidebarSection {
@@ -2549,6 +2570,7 @@ func (m Model) handleSidebarEnter() (Model, tea.Cmd) {
 		m.clearNavHistory()
 		m.cancelNavigation()
 		m.cancelLyrics()
+		gen := m.navigationGen
 		ctx, cancel := context.WithCancel(context.Background())
 		m.navigationCancel = cancel
 		m.PendingContextName = TitleLibrary
@@ -2563,8 +2585,9 @@ func (m Model) handleSidebarEnter() (Model, tea.Cmd) {
 				libResp = library
 			}
 			return types.GetLibraryMsg{
-				Result: libResp,
-				Err:    err,
+				Result:     libResp,
+				Err:        err,
+				Generation: gen,
 			}
 		}
 		return m, tea.Batch(SendLoadingCmd(), libraryCmd)

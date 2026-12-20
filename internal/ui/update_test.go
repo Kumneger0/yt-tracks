@@ -304,7 +304,7 @@ func TestUpdate_CheckUserSavedTrackMsg(t *testing.T) {
 		},
 	}
 
-	result, _ := model.Update(types.CheckUserSavedTrackResponseMsg{Saved: true})
+	result, _ := model.Update(types.CheckUserSavedTrackResponseMsg{VideoID: testVideoID1, Saved: true})
 	updated := result.(Model)
 
 	if !updated.SelectedTrack.isLiked {
