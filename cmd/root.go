@@ -384,6 +384,8 @@ func runApp(cmd *cobra.Command, opts appOptions) error {
 	model.SideBarList = list.New(SideBarMenuList, ui.CustomDelegate{Model: &model}, dims.SidebarWidth, dims.ContentHeight)
 	model.SideBarList.Title = "yt-tracks"
 	ui.RemoveListDefaults(&model.SideBarList)
+	model.SideBarList.SetFilteringEnabled(false)
+	model.SideBarList.SetShowFilter(false)
 
 	queueList := list.New([]list.Item{}, ui.CustomDelegate{Model: &model}, dims.SidebarWidth, dims.ContentHeight)
 	queueList.Title = "Queue"

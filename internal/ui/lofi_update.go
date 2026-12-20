@@ -106,8 +106,9 @@ func (m *Model) applyLofiStreamList(streams []lofi.Stream, preserveSelection boo
 	}
 	contextTracks := buildLofiContextTracks(streams)
 
+	var setItemsCmd tea.Cmd
 	if m.NormalViewKind == NormalViewLofi {
-		m.SelectedPlayListItems.SetItems(items)
+		setItemsCmd = wrapListCmd(listTargetPlaylist, m.SelectedPlayListItems.SetItems(items))
 	} else {
 		dims := CalculateLayoutDimensions(m)
 		m.SelectedPlayListItems = list.New(items, CustomDelegate{Model: m}, dims.MainWidth, dims.ContentHeight-4)
@@ -117,17 +118,17 @@ func (m *Model) applyLofiStreamList(streams []lofi.Stream, preserveSelection boo
 		m.NormalViewKind = NormalViewLofi
 	}
 
-	if len(items) > 0 {
+	if len(items) > 0 && m.SelectedPlayListItems.FilterState() == list.Unfiltered {
 		m.SelectedPlayListItems.Select(selectedIdx)
 	}
 
 	syncCmd := m.refreshLofiPlaybackContext(contextTracks)
-	return contextTracks, syncCmd
+	return contextTracks, tea.Batch(setItemsCmd, syncCmd)
 }
 
 func (m Model) playLofiStream(stream lofi.Stream, contextTracks []*types.PlaylistTrackObject, selectedIdx int) (Model, tea.Cmd) {
 	if len(contextTracks) > 0 && selectedIdx >= 0 && selectedIdx < len(contextTracks) {
-		if m.NormalViewKind == NormalViewLofi {
+		if m.NormalViewKind == NormalViewLofi && m.SelectedPlayListItems.FilterState() == list.Unfiltered {
 			m.SelectedPlayListItems.Select(selectedIdx)
 		}
 		m.setLofiPlaybackContext(contextTracks, selectedIdx)

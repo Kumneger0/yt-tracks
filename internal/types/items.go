@@ -1,6 +1,41 @@
 package types // nolint:revive
 
-import musicpb "github.com/kumneger0/yt-tracks/gen"
+import (
+	"strings"
+
+	musicpb "github.com/kumneger0/yt-tracks/gen"
+)
+
+func joinFilterParts(parts ...string) string {
+	cleaned := make([]string, 0, len(parts))
+	for _, part := range parts {
+		trimmed := strings.TrimSpace(part)
+		if trimmed != "" {
+			cleaned = append(cleaned, trimmed)
+		}
+	}
+	return strings.Join(cleaned, " ")
+}
+
+func filterWithArtists(title string, artists []*musicpb.Artist, fallback string) string {
+	names := make([]string, 0, len(artists))
+	for _, artist := range artists {
+		if artist == nil {
+			continue
+		}
+		trimmed := strings.TrimSpace(artist.Name)
+		if trimmed != "" {
+			names = append(names, trimmed)
+		}
+	}
+	if len(names) > 0 {
+		return joinFilterParts(title, strings.Join(names, " "))
+	}
+	if trimmedFallback := strings.TrimSpace(fallback); trimmedFallback != "" {
+		return joinFilterParts(title, trimmedFallback)
+	}
+	return title
+}
 
 type SongItem struct {
 	*musicpb.Song
@@ -10,7 +45,7 @@ func (s SongItem) FilterValue() string {
 	if s.Song == nil {
 		return ""
 	}
-	return s.Song.Title
+	return filterWithArtists(s.Song.Title, s.Song.Artists, "")
 }
 
 type AlbumItem struct {
@@ -21,7 +56,7 @@ func (a AlbumItem) FilterValue() string {
 	if a.Album == nil {
 		return ""
 	}
-	return a.Album.Title + " (album)"
+	return filterWithArtists(a.Album.Title+" (album)", a.Album.Artists, "")
 }
 
 type PlaylistItem struct {
@@ -32,7 +67,7 @@ func (p PlaylistItem) FilterValue() string {
 	if p.Playlist == nil {
 		return ""
 	}
-	return p.Playlist.Title + " (playlist)"
+	return joinFilterParts(p.Playlist.Title+" (playlist)", p.Playlist.Author)
 }
 
 type ArtistItem struct {
@@ -54,7 +89,7 @@ func (s SearchResultSongItem) FilterValue() string {
 	if s.SearchResultSong == nil {
 		return ""
 	}
-	return s.SearchResultSong.Title
+	return filterWithArtists(s.SearchResultSong.Title, s.SearchResultSong.Artists, "")
 }
 
 type SearchResultAlbumItem struct {
@@ -65,7 +100,7 @@ func (s SearchResultAlbumItem) FilterValue() string {
 	if s.SearchResultAlbum == nil {
 		return ""
 	}
-	return s.SearchResultAlbum.Title + " (album)"
+	return filterWithArtists(s.SearchResultAlbum.Title+" (album)", s.SearchResultAlbum.Artists, "")
 }
 
 type SearchResultArtistItem struct {
@@ -87,7 +122,7 @@ func (s SearchResultPlaylistItem) FilterValue() string {
 	if s.SearchResultPlaylist == nil {
 		return ""
 	}
-	return s.SearchResultPlaylist.Title + " (playlist)"
+	return joinFilterParts(s.SearchResultPlaylist.Title+" (playlist)", s.SearchResultPlaylist.Author)
 }
 
 type SearchResultPodcastItem struct {
@@ -98,7 +133,7 @@ func (s SearchResultPodcastItem) FilterValue() string {
 	if s.SearchResultPodcast == nil {
 		return ""
 	}
-	return s.SearchResultPodcast.Title + " (podcast)"
+	return joinFilterParts(s.SearchResultPodcast.Title+" (podcast)", s.SearchResultPodcast.Author)
 }
 
 type SearchResultEpisodeItem struct {
@@ -109,7 +144,7 @@ func (s SearchResultEpisodeItem) FilterValue() string {
 	if s.SearchResultEpisode == nil {
 		return ""
 	}
-	return s.SearchResultEpisode.Title + " (episode)"
+	return joinFilterParts(s.SearchResultEpisode.Title+" (episode)", s.SearchResultEpisode.PodcastName)
 }
 
 type SongRelatedContentItem struct {
@@ -120,7 +155,7 @@ func (s SongRelatedContentItem) FilterValue() string {
 	if s.SongRelatedContent == nil {
 		return ""
 	}
-	return s.SongRelatedContent.Title
+	return filterWithArtists(s.SongRelatedContent.Title, s.SongRelatedContent.Artists, s.SongRelatedContent.Description)
 }
 
 func (f FollowedArtistItem) FilterValue() string {
@@ -153,7 +188,7 @@ func (p PodcastItem) FilterValue() string {
 	if p.Podcast == nil {
 		return ""
 	}
-	return p.Podcast.Title + " (podcast)"
+	return joinFilterParts(p.Podcast.Title+" (podcast)", p.Podcast.Author)
 }
 
 type LofiStreamItem struct {

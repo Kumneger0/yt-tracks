@@ -22,7 +22,7 @@ func (playlist PlaylistTrackObject) FilterValue() string {
 	if playlist.Track == nil {
 		return ""
 	}
-	return playlist.Track.Title
+	return filterWithArtists(playlist.Track.Title, playlist.Track.Artists, "")
 }
 
 func (playlist PlaylistTrackObject) Title() string {
