@@ -107,6 +107,7 @@ type MusicQueueList struct {
 
 type Model struct {
 	BreadcrumbItems       []types.Breadcrumb
+	navHistory            []navEntry
 	SideBarList           list.Model
 	Alert                 bubbleup.AlertModel
 	SelectedPlayListItems list.Model
