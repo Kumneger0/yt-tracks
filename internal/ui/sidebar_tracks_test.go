@@ -14,61 +14,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type stubSidebarTracksClient struct {
-	genconnect.MusicServiceClient
-	savedCalls     int
-	savedLimit     int32
-	savedTracks    []*musicpb.Song
-	savedErr       error
-	historyCalls   int
-	historyLimit   int32
-	historyTracks  []*musicpb.Song
-	historyErr     error
-	savedNilResp   bool
-	historyNilResp bool
-}
-
-func (s *stubSidebarTracksClient) GetUserSavedTracks(_ context.Context, req *musicpb.GetUserSavedTracksRequest) (*musicpb.GetUserSavedTracksResponse, error) {
-	s.savedCalls++
-	s.savedLimit = req.Limit
-	if s.savedErr != nil {
-		return nil, s.savedErr
+func selectSidebarSection(t *testing.T, sideBar *list.Model, section types.SidebarSection) {
+	t.Helper()
+	for idx, rawItem := range sideBar.Items() {
+		item, ok := rawItem.(types.SidebarItem)
+		if ok && item.ID == section {
+			sideBar.Select(idx)
+			return
+		}
 	}
-	if s.savedNilResp {
-		return nil, nil //nolint:nilnil // simulates nil RPC response for defensive handling test
-	}
-	return &musicpb.GetUserSavedTracksResponse{Tracks: s.savedTracks, Total: int32(len(s.savedTracks))}, nil
-}
-
-func (s *stubSidebarTracksClient) GetUserTopItems(_ context.Context, req *musicpb.GetUserTopItemsRequest) (*musicpb.GetUserTopItemsResponse, error) {
-	s.historyCalls++
-	s.historyLimit = req.Limit
-	if s.historyErr != nil {
-		return nil, s.historyErr
-	}
-	if s.historyNilResp {
-		return nil, nil //nolint:nilnil // simulates nil RPC response for defensive handling test
-	}
-	return &musicpb.GetUserTopItemsResponse{Tracks: s.historyTracks, Total: int32(len(s.historyTracks))}, nil
+	t.Fatalf("sidebar section %q not found", section)
 }
 
 func newSidebarTracksModel(client genconnect.MusicServiceClient) Model {
 	model := makeFilterTestModel()
 	model.YtMusicClient = client
 	model.FocusedOn = SideView
-	model.SideBarList.SetItems([]list.Item{
-		types.SidebarItem{Name: TitleHome, Icon: HomeIcon},
-		types.SidebarItem{Name: TitleLibrary, Icon: BookmarkIcon},
-		types.SidebarItem{Name: TitleLikedSongs, Icon: LikedIcon},
-		types.SidebarItem{Name: TitleHistory, Icon: HistoryIcon},
-		types.SidebarItem{Name: LofiStreamTitle, Icon: LofiIcon},
-	})
+	model.SideBarList.SetItems(DefaultSidebarItems())
 	return model
 }
 
-func selectSidebarAndEnter(t *testing.T, model Model, index int) Model {
+func selectSidebarAndEnter(t *testing.T, model Model, section types.SidebarSection) Model {
 	t.Helper()
-	model.SideBarList.Select(index)
+	selectSidebarSection(t, &model.SideBarList, section)
 	updated, cmd := model.handleSidebarEnter()
 	require.NotNil(t, cmd)
 	msgs := collectBatchMsgs(cmd)
@@ -87,41 +55,41 @@ func selectSidebarAndEnter(t *testing.T, model Model, index int) Model {
 
 func TestSidebarTracks_LikedSongsAndHistoryLoadAndPlay(t *testing.T) {
 	cases := []struct {
-		name         string
-		sidebarIndex int
-		title        string
-		icon         string
-		videoID      string
-		songTitle    string
-		artistName   string
-		verifyCall   func(t *testing.T, client *stubSidebarTracksClient)
+		name       string
+		section    types.SidebarSection
+		title      string
+		icon       string
+		videoID    string
+		songTitle  string
+		artistName string
+		verifyCall func(t *testing.T, client *stubMusicClient)
 	}{
 		{
-			name:         "Liked Songs",
-			sidebarIndex: 2,
-			title:        TitleLikedSongs,
-			icon:         LikedIcon,
-			videoID:      "liked-1",
-			songTitle:    "Favorite Song",
-			artistName:   "Fav Artist",
-			verifyCall: func(t *testing.T, client *stubSidebarTracksClient) {
+			name:       "Liked Songs",
+			section:    types.SidebarSectionLikedSongs,
+			title:      TitleLikedSongs,
+			icon:       LikedIcon,
+			videoID:    "liked-1",
+			songTitle:  "Favorite Song",
+			artistName: "Fav Artist",
+			verifyCall: func(t *testing.T, client *stubMusicClient) {
 				t.Helper()
 				assert.Equal(t, 1, client.savedCalls)
-				assert.Equal(t, int32(defaultSidebarTracksLimit), client.savedLimit)
+				assert.Equal(t, int32(defaultSidebarFetchLimit), client.savedLimit)
 			},
 		},
 		{
-			name:         "History",
-			sidebarIndex: 3,
-			title:        TitleHistory,
-			icon:         HistoryIcon,
-			videoID:      "hist-1",
-			songTitle:    "Recent Song",
-			artistName:   "Recent Artist",
-			verifyCall: func(t *testing.T, client *stubSidebarTracksClient) {
+			name:       "History",
+			section:    types.SidebarSectionHistory,
+			title:      TitleHistory,
+			icon:       HistoryIcon,
+			videoID:    "hist-1",
+			songTitle:  "Recent Song",
+			artistName: "Recent Artist",
+			verifyCall: func(t *testing.T, client *stubMusicClient) {
 				t.Helper()
 				assert.Equal(t, 1, client.historyCalls)
-				assert.Equal(t, int32(defaultSidebarTracksLimit), client.historyLimit)
+				assert.Equal(t, int32(defaultSidebarFetchLimit), client.historyLimit)
 			},
 		},
 	}
@@ -133,12 +101,12 @@ func TestSidebarTracks_LikedSongsAndHistoryLoadAndPlay(t *testing.T) {
 				Title:   testCase.songTitle,
 				Artists: []*musicpb.Artist{{Name: testCase.artistName}},
 			}
-			client := &stubSidebarTracksClient{
+			client := &stubMusicClient{
 				savedTracks:   []*musicpb.Song{song},
 				historyTracks: []*musicpb.Song{song},
 			}
 			model := newSidebarTracksModel(client)
-			model = selectSidebarAndEnter(t, model, testCase.sidebarIndex)
+			model = selectSidebarAndEnter(t, model, testCase.section)
 
 			testCase.verifyCall(t, client)
 			assert.Equal(t, []types.Breadcrumb{{Name: testCase.title, Icon: testCase.icon}}, model.BreadcrumbItems)
@@ -165,20 +133,20 @@ func TestSidebarTracks_LikedSongsAndHistoryLoadAndPlay(t *testing.T) {
 }
 
 func TestSidebarTracks_EmptyAndNilResponses(t *testing.T) {
-	client := &stubSidebarTracksClient{
+	client := &stubMusicClient{
 		savedNilResp:   true,
 		historyNilResp: true,
 	}
 	model := newSidebarTracksModel(client)
 
-	model = selectSidebarAndEnter(t, model, 2)
+	model = selectSidebarAndEnter(t, model, types.SidebarSectionLikedSongs)
 	assert.False(t, model.IsSearchLoading)
 	assert.Equal(t, NormalMode, model.MainViewMode)
 	assert.Equal(t, TitleLikedSongs, model.SelectedPlayListItems.Title)
 	assert.Empty(t, model.SelectedPlayListItems.Items())
 
 	model.FocusedOn = SideView
-	model = selectSidebarAndEnter(t, model, 3)
+	model = selectSidebarAndEnter(t, model, types.SidebarSectionHistory)
 	assert.False(t, model.IsSearchLoading)
 	assert.Equal(t, NormalMode, model.MainViewMode)
 	assert.Equal(t, TitleHistory, model.SelectedPlayListItems.Title)
@@ -186,9 +154,9 @@ func TestSidebarTracks_EmptyAndNilResponses(t *testing.T) {
 }
 
 func TestSidebarTracks_ErrorAndCanceledHandling(t *testing.T) {
-	client := &stubSidebarTracksClient{savedErr: errors.New("backend unavailable")}
+	client := &stubMusicClient{savedErr: errors.New("backend unavailable")}
 	model := newSidebarTracksModel(client)
-	model.SideBarList.Select(2)
+	selectSidebarSection(t, &model.SideBarList, types.SidebarSectionLikedSongs)
 
 	updated, cmd := model.handleSidebarEnter()
 	require.NotNil(t, cmd)
@@ -210,18 +178,18 @@ func TestSidebarTracks_ErrorAndCanceledHandling(t *testing.T) {
 }
 
 func TestSidebarTracks_SwitchingCancelsInFlightRequest(t *testing.T) {
-	client := &stubSidebarTracksClient{
+	client := &stubMusicClient{
 		savedTracks:   []*musicpb.Song{{VideoId: "l1", Title: "Liked"}},
 		historyTracks: []*musicpb.Song{{VideoId: "h1", Title: "Recent"}},
 	}
 	model := newSidebarTracksModel(client)
-	model.SideBarList.Select(2)
+	selectSidebarSection(t, &model.SideBarList, types.SidebarSectionLikedSongs)
 
 	model, likedCmd := model.handleSidebarEnter()
 	require.NotNil(t, likedCmd)
 
 	// Switch to History before Liked Songs command executes.
-	model.SideBarList.Select(3)
+	selectSidebarSection(t, &model.SideBarList, types.SidebarSectionHistory)
 	model, _ = model.handleSidebarEnter()
 	assert.Equal(t, TitleHistory, model.PendingContextName)
 
@@ -233,4 +201,146 @@ func TestSidebarTracks_SwitchingCancelsInFlightRequest(t *testing.T) {
 		assert.Nil(t, msg)
 	}
 	assert.Equal(t, 0, client.savedCalls)
+}
+
+func TestSidebarTracks_IgnoresStaleUpdatePlaylistMsg(t *testing.T) {
+	client := &stubMusicClient{}
+	model := newSidebarTracksModel(client)
+	selectSidebarSection(t, &model.SideBarList, types.SidebarSectionLikedSongs)
+	model, _ = model.handleSidebarEnter()
+	staleGen := model.navigationGen
+
+	// Switch to History so navigationGen advances and IsSearchLoading is true.
+	selectSidebarSection(t, &model.SideBarList, types.SidebarSectionHistory)
+	model, _ = model.handleSidebarEnter()
+	model.IsSearchLoading = true
+	model.SelectedPlayListItems.Title = TitleHistory
+
+	updated, cmd := model.Update(types.UpdatePlaylistMsg{
+		Generation: staleGen,
+		Playlist: []*types.PlaylistTrackObject{
+			{Track: &musicpb.Song{VideoId: "stale-1", Title: "Stale Song"}},
+		},
+	})
+	after := updated.(Model)
+	assert.Nil(t, cmd)
+	assert.True(t, after.IsSearchLoading)
+	assert.Equal(t, TitleHistory, after.SelectedPlayListItems.Title)
+	assert.Empty(t, after.SelectedPlayListItems.Items())
+}
+
+const testHistoryVideoID = "yt-123"
+
+func TestAddHistoryItem_RecordedOnceOnYouTubePlaybackStart(t *testing.T) {
+	client := &stubMusicClient{}
+	model := newSidebarTracksModel(client)
+	model.SelectedTrack = &SelectedTrack{
+		PlaylistTrackObject: types.PlaylistTrackObject{
+			Track: &musicpb.Song{VideoId: testHistoryVideoID, Title: "Song"},
+		},
+	}
+
+	// Initial playback start calls AddHistoryItem once.
+	updated, cmd := model.Update(types.SearchAndDownloadMusicMsg{
+		Player:  &types.Player{},
+		VideoID: testHistoryVideoID,
+	})
+	model = updated.(Model)
+	msgs := collectBatchMsgs(cmd)
+	assert.Equal(t, 1, client.addHistoryCalls)
+	assert.Equal(t, testHistoryVideoID, client.lastHistoryVideoID)
+	for _, msg := range msgs {
+		_, isSaved := msg.(types.CheckUserSavedTrackResponseMsg)
+		assert.True(t, isSaved)
+	}
+
+	// Subsequent seek after initialSetupDone must NOT record history again.
+	updated, seekCmd := model.Update(types.SearchAndDownloadMusicMsg{
+		Player:  &types.Player{},
+		VideoID: testHistoryVideoID,
+		IsSeek:  true,
+	})
+	model = updated.(Model)
+	assert.Nil(t, seekCmd)
+	assert.Equal(t, 1, client.addHistoryCalls)
+
+	// Resuming a stopped track after a failed seek at 0s sends IsSeek=false
+	// and must NOT record history a second time.
+	updated, resumeCmd := model.Update(types.SearchAndDownloadMusicMsg{
+		Player:  &types.Player{},
+		VideoID: testHistoryVideoID,
+		IsSeek:  false,
+	})
+	model = updated.(Model)
+	_ = collectBatchMsgs(resumeCmd)
+	assert.Equal(t, 1, client.addHistoryCalls)
+
+	// Live Lofi stream must NOT record history.
+	model.SelectedTrack = &SelectedTrack{
+		PlaylistTrackObject: types.PlaylistTrackObject{
+			Track:  &musicpb.Song{VideoId: "lofi:box", Title: "Box Lofi"},
+			IsLive: true,
+		},
+	}
+	updated, liveCmd := model.Update(types.SearchAndDownloadMusicMsg{
+		Player:  &types.Player{},
+		VideoID: "lofi:box",
+	})
+	_ = updated
+	assert.Nil(t, collectBatchMsgs(liveCmd))
+	assert.Equal(t, 1, client.addHistoryCalls)
+
+	// RPC error is swallowed silently without surfacing any error message.
+	errClient := &stubMusicClient{addHistoryErr: errors.New("network error")}
+	errModel := newSidebarTracksModel(errClient)
+	errModel.SelectedTrack = &SelectedTrack{
+		PlaylistTrackObject: types.PlaylistTrackObject{
+			Track: &musicpb.Song{VideoId: "yt-456", Title: "Song 2"},
+		},
+	}
+	_, errCmd := errModel.Update(types.SearchAndDownloadMusicMsg{
+		Player:  &types.Player{},
+		VideoID: "yt-456",
+	})
+	errMsgs := collectBatchMsgs(errCmd)
+	assert.Equal(t, 1, errClient.addHistoryCalls)
+	assert.Equal(t, "yt-456", errClient.lastHistoryVideoID)
+	for _, msg := range errMsgs {
+		_, isSaved := msg.(types.CheckUserSavedTrackResponseMsg)
+		assert.True(t, isSaved)
+	}
+}
+
+func TestAddHistoryItem_DeferredWhenTrackStartsPaused(t *testing.T) {
+	client := &stubMusicClient{}
+	model := newSidebarTracksModel(client)
+	model.isPaused = true
+	model.SelectedTrack = &SelectedTrack{
+		PlaylistTrackObject: types.PlaylistTrackObject{
+			Track: &musicpb.Song{VideoId: testHistoryVideoID, Title: "Song"},
+		},
+	}
+	player, _, _ := newTestPlayerWithControls(true)
+
+	updated, startCmd := model.Update(types.SearchAndDownloadMusicMsg{
+		Player:  player,
+		VideoID: testHistoryVideoID,
+	})
+	model = updated.(Model)
+	_ = collectBatchMsgs(startCmd)
+	assert.Equal(t, 0, client.addHistoryCalls)
+
+	// Unpausing triggers history recording once.
+	model, unpauseCmd := model.HandleMusicPausePlay()
+	require.NotNil(t, unpauseCmd)
+	assert.Nil(t, unpauseCmd())
+	assert.Equal(t, 1, client.addHistoryCalls)
+	assert.Equal(t, testHistoryVideoID, client.lastHistoryVideoID)
+
+	// Pausing and unpausing again must NOT record history a second time.
+	model, pauseCmd := model.HandleMusicPausePlay()
+	assert.Nil(t, pauseCmd)
+	_, secondUnpauseCmd := model.HandleMusicPausePlay()
+	assert.Nil(t, secondUnpauseCmd)
+	assert.Equal(t, 1, client.addHistoryCalls)
 }

@@ -27,6 +27,7 @@ type UpdatePlaylistMsg struct {
 	Playlist       []*PlaylistTrackObject
 	Err            error
 	PaginationInfo *PaginationInfo
+	Generation     uint64
 }
 
 var PlayedSecondsUpdateChan = make(chan PlayedSecondsUpdateMsg)

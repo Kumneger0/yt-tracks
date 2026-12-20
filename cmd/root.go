@@ -356,20 +356,7 @@ func runApp(cmd *cobra.Command, opts appOptions) error {
 	model.RelatedList.Title = "Related"
 	ui.RemoveListDefaults(&model.RelatedList)
 
-	sideBarItems := []struct{ name, icon string }{
-		{name: ui.TitleHome, icon: ui.HomeIcon},
-		{name: ui.TitleLibrary, icon: ui.BookmarkIcon},
-		{name: ui.TitleLikedSongs, icon: ui.LikedIcon},
-		{name: ui.TitleHistory, icon: ui.HistoryIcon},
-		{name: ui.LofiStreamTitle, icon: ui.LofiIcon},
-	}
-	var SideBarMenuList []list.Item
-	for _, item := range sideBarItems {
-		SideBarMenuList = append(SideBarMenuList, types.SidebarItem{
-			Name: item.name,
-			Icon: item.icon,
-		})
-	}
+	SideBarMenuList := ui.DefaultSidebarItems()
 	playlistItems := list.New([]list.Item{}, ui.CustomDelegate{Model: &model}, dims.MainWidth, dims.ContentHeight)
 	playlistItems.SetShowTitle(false)
 	ui.RemoveListDefaults(&playlistItems)
