@@ -51,9 +51,21 @@ const (
 	HomePageContentView
 )
 
+func DefaultSidebarItems() []list.Item {
+	return []list.Item{
+		types.SidebarItem{ID: types.SidebarSectionHome, Name: TitleHome, Icon: HomeIcon},
+		types.SidebarItem{ID: types.SidebarSectionLibrary, Name: TitleLibrary, Icon: BookmarkIcon},
+		types.SidebarItem{ID: types.SidebarSectionLikedSongs, Name: TitleLikedSongs, Icon: LikedIcon},
+		types.SidebarItem{ID: types.SidebarSectionHistory, Name: TitleHistory, Icon: HistoryIcon},
+		types.SidebarItem{ID: types.SidebarSectionLofi, Name: LofiStreamTitle, Icon: LofiIcon},
+	}
+}
+
 const (
 	TitleHome       = "Home"
 	TitleLibrary    = "Library"
+	TitleLikedSongs = "Liked Songs"
+	TitleHistory    = "History"
 	LofiStreamTitle = "Lofi Stream"
 )
 
@@ -98,6 +110,7 @@ type SelectedTrack struct {
 	isLiked          bool
 	viewCount        int64
 	initialSetupDone bool
+	historyRecorded  bool
 }
 
 type MusicQueueList struct {

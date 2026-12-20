@@ -25,6 +25,7 @@ service MusicService {
 
   rpc GetUserProfile(GetUserProfileRequest) returns (GetUserProfileResponse);
   rpc GetUserTopItems(GetUserTopItemsRequest) returns (GetUserTopItemsResponse);
+  rpc AddHistoryItem(AddHistoryItemRequest) returns (AddHistoryItemResponse);
 
   rpc CheckUserSavedTrack(CheckUserSavedTrackRequest) returns (CheckUserSavedTrackResponse);
   rpc SaveRemoveTrack(SaveRemoveTrackRequest) returns (SaveRemoveTrackResponse);
@@ -321,6 +322,15 @@ message GetUserTopItemsRequest {
 message GetUserTopItemsResponse {
   repeated Song tracks = 1;
   int32 total = 2;
+}
+
+message AddHistoryItemRequest {
+  string video_id = 1;
+}
+
+message AddHistoryItemResponse {
+  bool success = 1;
+  string error = 2;
 }
 
 message CheckUserSavedTrackRequest {

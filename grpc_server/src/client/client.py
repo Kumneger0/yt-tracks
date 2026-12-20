@@ -7,6 +7,7 @@ from click import Path
 from ytmusicapi.models.lyrics import Lyrics, TimedLyrics
 from ytmusicapi.type_alias import JsonDict
 from ytmusicapi import YTMusic, LikeStatus
+from ytmusicapi.auth.types import AuthType
 
 T = TypeVar("T")
 
@@ -188,6 +189,24 @@ class MusicClient:
 
     def get_user_top_items(self) -> list[YTSong]:
         return self.execute(lambda c: cast(list[YTSong], c.get_history()))
+
+    def add_history_item(self, video_id: str) -> bool:
+        if not video_id or not self.auth:
+            return False
+
+        def _record(c: YTMusic) -> bool:
+            if c.auth_type == AuthType.UNAUTHORIZED:
+                return False
+            song_dict = c.get_song(videoId=video_id)
+            if "playbackTracking" not in song_dict:
+                return False
+            response = c.add_history_item(song_dict)
+            return response.status_code == 204
+
+        try:
+            return self.execute(_record)
+        except Exception:
+            return False
 
     def check_user_saved_track(self, video_id: str) -> bool:
         if not video_id:

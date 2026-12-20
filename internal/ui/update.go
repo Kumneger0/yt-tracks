@@ -29,28 +29,30 @@ import (
 )
 
 const (
-	keyTab                                  = "tab"
-	keyShiftTab                             = "shift+tab"
-	keyEnter                                = "enter"
-	keyBackspace                            = "backspace"
-	keyDown                                 = "down"
-	keyLeft                                 = "left"
-	keyRight                                = "right"
-	keyCtrlC                                = "ctrl+c"
-	noLyricsLiveMsg                         = "Lyrics are not available for live lofi streams."
-	lrclibTimeout                           = 15 * time.Second
-	timeoutErrorMessage                     = "Request timed out. Please check your connection and try again."
-	seekStepSeconds                         = 10.0
-	seekLargeStepSeconds                    = 30.0
-	mprisObjectPath         dbus.ObjectPath = "/org/mpris/MediaPlayer2"
-	mprisPlayerInterface                    = "org.mpris.MediaPlayer2.Player"
-	mprisSeekedSignal                       = "org.mpris.MediaPlayer2.Player.Seeked"
-	mprisPropPosition                       = "Position"
-	mprisPropPlaybackStatus                 = "PlaybackStatus"
-	mprisPropVolume                         = "Volume"
-	mprisPropMetadata                       = "Metadata"
-	mprisStatusPlaying                      = "Playing"
-	mprisStatusPaused                       = "Paused"
+	keyTab                                   = "tab"
+	keyShiftTab                              = "shift+tab"
+	keyEnter                                 = "enter"
+	keyBackspace                             = "backspace"
+	keyDown                                  = "down"
+	keyLeft                                  = "left"
+	keyRight                                 = "right"
+	keyCtrlC                                 = "ctrl+c"
+	noLyricsLiveMsg                          = "Lyrics are not available for live lofi streams."
+	defaultSidebarFetchLimit                 = 100
+	historyReportTimeout                     = 10 * time.Second
+	lrclibTimeout                            = 15 * time.Second
+	timeoutErrorMessage                      = "Request timed out. Please check your connection and try again."
+	seekStepSeconds                          = 10.0
+	seekLargeStepSeconds                     = 30.0
+	mprisObjectPath          dbus.ObjectPath = "/org/mpris/MediaPlayer2"
+	mprisPlayerInterface                     = "org.mpris.MediaPlayer2.Player"
+	mprisSeekedSignal                        = "org.mpris.MediaPlayer2.Player.Seeked"
+	mprisPropPosition                        = "Position"
+	mprisPropPlaybackStatus                  = "PlaybackStatus"
+	mprisPropVolume                          = "Volume"
+	mprisPropMetadata                        = "Metadata"
+	mprisStatusPlaying                       = "Playing"
+	mprisStatusPaused                        = "Paused"
 )
 
 func formatUserError(err error) string {
@@ -313,6 +315,8 @@ func (m Model) handleUpdatePlaylistMessage(msg types.UpdatePlaylistMsg) (tea.Mod
 			m.SelectedPlayListItems.ResetFilter()
 			m.SelectedPlayListItems.ResetSelected()
 			cmd = wrapListCmd(listTargetPlaylist, m.SelectedPlayListItems.SetItems(playListItemSongs))
+			m.FocusedOn = MainView
+			updateDelegate(&m)
 		}
 		if m.PendingContextName != "" {
 			m.SelectedPlayListItems.Title = m.PendingContextName
@@ -388,27 +392,35 @@ func (m Model) handleSearchAndDownloadMusicMessage(msg types.SearchAndDownloadMu
 		m.pendingSeekTarget = 0
 		m.confirmedPlayedSeconds = m.PlayedSeconds
 	}
+	var historyCmd tea.Cmd
+	if !m.isPaused {
+		historyCmd = m.recordPlaybackHistoryCmd()
+	}
 	if msg.IsSeek && m.SelectedTrack.initialSetupDone {
-		return m, nil
+		return m, historyCmd
 	}
 	m.SelectedTrack.initialSetupDone = true
 	var likedCmd tea.Cmd
-	if m.SelectedTrack.IsYouTubeTrack() {
+	if m.SelectedTrack.IsYouTubeTrack() && m.YtMusicClient != nil {
+		ytClient := m.YtMusicClient
+		videoID := msg.VideoID
 		likedCmd = func() tea.Msg {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			resp, err := m.YtMusicClient.CheckUserSavedTrack(ctx, &musicpb.CheckUserSavedTrackRequest{
-				VideoId: msg.VideoID,
+			resp, err := ytClient.CheckUserSavedTrack(ctx, &musicpb.CheckUserSavedTrackRequest{
+				VideoId: videoID,
 			})
 			if err != nil {
 				return types.CheckUserSavedTrackResponseMsg{
-					Saved: false,
-					Err:   err,
+					VideoID: videoID,
+					Saved:   false,
+					Err:     err,
 				}
 			}
 			return types.CheckUserSavedTrackResponseMsg{
-				Saved: resp.IsSaved,
-				Err:   err,
+				VideoID: videoID,
+				Saved:   resp.IsSaved,
+				Err:     err,
 			}
 		}
 	}
@@ -442,7 +454,7 @@ func (m Model) handleSearchAndDownloadMusicMessage(msg types.SearchAndDownloadMu
 			return msg
 		}
 	}
-	return m, tea.Batch(likedCmd, nextTrackStreamURLAndDurationCMD)
+	return m, tea.Batch(likedCmd, historyCmd, nextTrackStreamURLAndDurationCMD)
 }
 
 func (m Model) handleNextTrackMessage(msg types.NextTrackMsg) (tea.Model, tea.Cmd) {
@@ -484,6 +496,9 @@ func (m Model) handleNextTrackMessage(msg types.NextTrackMsg) (tea.Model, tea.Cm
 }
 
 func (m Model) handleGetLibraryMessage(msg types.GetLibraryMsg) (tea.Model, tea.Cmd) {
+	if msg.Generation != 0 && msg.Generation != m.navigationGen {
+		return m, nil
+	}
 	m.IsSearchLoading = false
 	if msg.Err != nil {
 		if errors.Is(msg.Err, context.Canceled) {
@@ -631,6 +646,9 @@ func formatHomePageError(err error) string {
 }
 
 func (m Model) handleHomePageResponseMessage(msg types.HomePageResponseMsg) (tea.Model, tea.Cmd) {
+	if msg.Generation != 0 && msg.Generation != m.navigationGen {
+		return m, nil
+	}
 	var alertCmd tea.Cmd
 	m.IsSearchLoading = false
 	if msg.Err != nil {
@@ -928,6 +946,9 @@ func (m Model) handleSearchMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case types.NextTrackMsg:
 		return m.handleNextTrackMessage(msg)
 	case types.CheckUserSavedTrackResponseMsg:
+		if m.SelectedTrack == nil || m.SelectedTrack.Track == nil || m.SelectedTrack.Track.VideoId != msg.VideoID {
+			return m, nil
+		}
 		if msg.Err != nil {
 			slog.Error(msg.Err.Error())
 			alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
@@ -1457,6 +1478,7 @@ func (m *Model) handleLikeTrack() (Model, tea.Cmd) {
 }
 
 func getNextPageItems(model *Model, paginationInfo *types.PaginationInfo) tea.Cmd {
+	gen := model.navigationGen
 	switch paginationInfo.NextPageURLType {
 	case types.NextPageURLTypePlaylistTracks:
 		return func() tea.Msg {
@@ -1468,8 +1490,9 @@ func getNextPageItems(model *Model, paginationInfo *types.PaginationInfo) tea.Cm
 			})
 			if err != nil {
 				return types.UpdatePlaylistMsg{
-					Playlist: nil,
-					Err:      err,
+					Playlist:   nil,
+					Err:        err,
+					Generation: gen,
 				}
 			}
 			var tracks []*types.PlaylistTrackObject
@@ -1482,6 +1505,7 @@ func getNextPageItems(model *Model, paginationInfo *types.PaginationInfo) tea.Cm
 				Playlist:       tracks,
 				Err:            nil,
 				PaginationInfo: paginationInfo,
+				Generation:     gen,
 			}
 		}
 	case types.NextPageURLTypeUserSavedItems:
@@ -1493,8 +1517,9 @@ func getNextPageItems(model *Model, paginationInfo *types.PaginationInfo) tea.Cm
 			})
 			if err != nil {
 				return types.UpdatePlaylistMsg{
-					Playlist: nil,
-					Err:      err,
+					Playlist:   nil,
+					Err:        err,
+					Generation: gen,
 				}
 			}
 			var playlistItems []*types.PlaylistTrackObject
@@ -1507,6 +1532,7 @@ func getNextPageItems(model *Model, paginationInfo *types.PaginationInfo) tea.Cm
 				Playlist:       playlistItems,
 				Err:            nil,
 				PaginationInfo: paginationInfo,
+				Generation:     gen,
 			}
 		}
 	}
@@ -2351,6 +2377,34 @@ func (m Model) resumeStoppedTrack() (Model, tea.Cmd) {
 	return m, cmd
 }
 
+func (m *Model) recordPlaybackHistoryCmd() tea.Cmd {
+	if m.SelectedTrack == nil || m.SelectedTrack.Track == nil {
+		return nil
+	}
+	if m.SelectedTrack.historyRecorded || !m.SelectedTrack.IsYouTubeTrack() || m.YtMusicClient == nil {
+		return nil
+	}
+	videoID := m.SelectedTrack.Track.VideoId
+	if videoID == "" {
+		return nil
+	}
+	m.SelectedTrack.historyRecorded = true
+	ytClient := m.YtMusicClient
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), historyReportTimeout)
+		defer cancel()
+		resp, err := ytClient.AddHistoryItem(ctx, &musicpb.AddHistoryItemRequest{
+			VideoId: videoID,
+		})
+		if err != nil {
+			slog.Debug("failed to record history item", "videoId", videoID, "err", err)
+		} else if resp == nil || !resp.Success {
+			slog.Debug("history item was not recorded", "videoId", videoID)
+		}
+		return nil
+	}
+}
+
 func (m Model) HandleMusicPausePlay() (Model, tea.Cmd) {
 	if m.PlayerProcess != nil && m.PlayerProcess.HasControls() {
 		if m.PlayerProcess.IsPlaying() {
@@ -2362,7 +2416,7 @@ func (m Model) HandleMusicPausePlay() (Model, tea.Cmd) {
 		m.PlayerProcess.Play()
 		m.isPaused = false
 		m.setMPRISPlaybackStatus(mprisStatusPlaying)
-		return m, nil
+		return m, m.recordPlaybackHistoryCmd()
 	}
 	if m.SelectedTrack == nil {
 		return m, nil
@@ -2422,6 +2476,7 @@ func (m Model) handleEnterKey() (Model, tea.Cmd) {
 func (m Model) fetchHomePage() (Model, tea.Cmd) {
 	m.cancelNavigation()
 	m.cancelLyrics()
+	gen := m.navigationGen
 	ctx, cancel := context.WithCancel(context.Background())
 	m.navigationCancel = cancel
 	homePageFeed := func() tea.Msg {
@@ -2435,11 +2490,69 @@ func (m Model) fetchHomePage() (Model, tea.Cmd) {
 			resp = homePage
 		}
 		return types.HomePageResponseMsg{
-			Response: resp,
-			Err:      err,
+			Response:   resp,
+			Err:        err,
+			Generation: gen,
 		}
 	}
 	return m, tea.Batch(SendLoadingCmd(), homePageFeed)
+}
+
+func (m Model) fetchSidebarTracks(title string, fetch func(ctx context.Context) ([]*musicpb.Song, error)) (Model, tea.Cmd) {
+	m.clearNavHistory()
+	m.cancelNavigation()
+	m.cancelLyrics()
+	m.IsOnPagination = false
+	m.PaginationInfo = nil
+	m.IsSearchLoading = true
+	gen := m.navigationGen
+	ctx, cancel := context.WithCancel(context.Background())
+	m.navigationCancel = cancel
+	m.PendingContextName = title
+	fetchCmd := func() tea.Msg {
+		defer cancel()
+		if ctx.Err() != nil {
+			return nil
+		}
+		songs, err := fetch(ctx)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err != nil {
+			slog.Error(err.Error())
+			return types.UpdatePlaylistMsg{Err: err, Generation: gen}
+		}
+		tracks := make([]*types.PlaylistTrackObject, 0, len(songs))
+		for _, song := range songs {
+			if song == nil {
+				continue
+			}
+			tracks = append(tracks, &types.PlaylistTrackObject{Track: song})
+		}
+		return types.UpdatePlaylistMsg{Playlist: tracks, Generation: gen}
+	}
+	return m, fetchCmd
+}
+
+func sidebarSectionForItem(item types.SidebarItem) types.SidebarSection {
+	if item.ID != "" {
+		return item.ID
+	}
+	itemName := strings.TrimSpace(item.Name)
+	switch {
+	case strings.EqualFold(itemName, TitleHome):
+		return types.SidebarSectionHome
+	case strings.EqualFold(itemName, TitleLibrary):
+		return types.SidebarSectionLibrary
+	case strings.EqualFold(itemName, TitleLikedSongs):
+		return types.SidebarSectionLikedSongs
+	case strings.EqualFold(itemName, TitleHistory):
+		return types.SidebarSectionHistory
+	case strings.EqualFold(itemName, LofiStreamTitle):
+		return types.SidebarSectionLofi
+	default:
+		return ""
+	}
 }
 
 func (m Model) handleSidebarEnter() (Model, tea.Cmd) {
@@ -2448,23 +2561,22 @@ func (m Model) handleSidebarEnter() (Model, tea.Cmd) {
 		return m, nil
 	}
 	m.BreadcrumbItems = []types.Breadcrumb{{Name: item.Name, Icon: item.Icon}}
-	itemName := strings.TrimSpace(item.Name)
 
-	if strings.EqualFold(itemName, TitleHome) {
+	switch sidebarSectionForItem(item) {
+	case types.SidebarSectionHome:
 		m.clearNavHistory()
 		return m.fetchHomePage()
-	}
-
-	if strings.EqualFold(itemName, TitleLibrary) {
+	case types.SidebarSectionLibrary:
 		m.clearNavHistory()
 		m.cancelNavigation()
 		m.cancelLyrics()
+		gen := m.navigationGen
 		ctx, cancel := context.WithCancel(context.Background())
 		m.navigationCancel = cancel
 		m.PendingContextName = TitleLibrary
 		libraryCmd := func() tea.Msg {
 			defer cancel()
-			library, err := m.YtMusicClient.GetLibrary(ctx, &musicpb.GetLibraryRequest{Limit: 100})
+			library, err := m.YtMusicClient.GetLibrary(ctx, &musicpb.GetLibraryRequest{Limit: defaultSidebarFetchLimit})
 			if ctx.Err() != nil {
 				return nil
 			}
@@ -2473,18 +2585,37 @@ func (m Model) handleSidebarEnter() (Model, tea.Cmd) {
 				libResp = library
 			}
 			return types.GetLibraryMsg{
-				Result: libResp,
-				Err:    err,
+				Result:     libResp,
+				Err:        err,
+				Generation: gen,
 			}
 		}
 		return m, tea.Batch(SendLoadingCmd(), libraryCmd)
-	}
-
-	if strings.EqualFold(itemName, LofiStreamTitle) {
+	case types.SidebarSectionLikedSongs:
+		return m.fetchSidebarTracks(TitleLikedSongs, func(ctx context.Context) ([]*musicpb.Song, error) {
+			resp, err := m.YtMusicClient.GetUserSavedTracks(ctx, &musicpb.GetUserSavedTracksRequest{
+				Limit: defaultSidebarFetchLimit,
+			})
+			if err != nil || resp == nil {
+				return nil, err
+			}
+			return resp.Tracks, nil
+		})
+	case types.SidebarSectionHistory:
+		return m.fetchSidebarTracks(TitleHistory, func(ctx context.Context) ([]*musicpb.Song, error) {
+			resp, err := m.YtMusicClient.GetUserTopItems(ctx, &musicpb.GetUserTopItemsRequest{
+				Limit: defaultSidebarFetchLimit,
+			})
+			if err != nil || resp == nil {
+				return nil, err
+			}
+			return resp.Tracks, nil
+		})
+	case types.SidebarSectionLofi:
 		return m.openLofiStreamView()
+	default:
+		return m, nil
 	}
-
-	return m, nil
 }
 
 func (m Model) navigateToDetailView(title string, fetchFn func(ctx context.Context) tea.Msg) (Model, tea.Cmd) {

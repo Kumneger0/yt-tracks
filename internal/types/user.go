@@ -16,7 +16,18 @@ func (u UserSavedTracksListItem) Title() string {
 	return u.Name
 }
 
+type SidebarSection string
+
+const (
+	SidebarSectionHome       SidebarSection = "home"
+	SidebarSectionLibrary    SidebarSection = "library"
+	SidebarSectionLikedSongs SidebarSection = "liked_songs"
+	SidebarSectionHistory    SidebarSection = "history"
+	SidebarSectionLofi       SidebarSection = "lofi"
+)
+
 type SidebarItem struct {
+	ID   SidebarSection
 	Name string
 	Icon string
 }

@@ -75,8 +75,9 @@ type PythonBackendHealthResponseMsg struct {
 }
 
 type CheckUserSavedTrackResponseMsg struct {
-	Saved bool
-	Err   error
+	VideoID string
+	Saved   bool
+	Err     error
 }
 
 type LikeUnlikeTrackResponseMsg struct {
@@ -216,8 +217,9 @@ func (b *ByteCounterReader) CurrentSeconds() float64 {
 }
 
 type HomePageResponseMsg struct {
-	Response *musicpb.GetHomePageResponse
-	Err      error
+	Response   *musicpb.GetHomePageResponse
+	Err        error
+	Generation uint64
 }
 
 type UpdateHomePageContentMsg struct {
@@ -232,8 +234,9 @@ type PlaylistDetailMsg struct {
 }
 
 type GetLibraryMsg struct {
-	Result *musicpb.GetLibraryResponse
-	Err    error
+	Result     *musicpb.GetLibraryResponse
+	Err        error
+	Generation uint64
 }
 
 type RelatedSongsMsg struct {

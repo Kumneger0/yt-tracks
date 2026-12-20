@@ -304,7 +304,7 @@ func TestUpdate_CheckUserSavedTrackMsg(t *testing.T) {
 		},
 	}
 
-	result, _ := model.Update(types.CheckUserSavedTrackResponseMsg{Saved: true})
+	result, _ := model.Update(types.CheckUserSavedTrackResponseMsg{VideoID: testVideoID1, Saved: true})
 	updated := result.(Model)
 
 	if !updated.SelectedTrack.isLiked {
@@ -1413,7 +1413,7 @@ func TestUpdate_LyricsMsg_PreservesCurrentViewMode(t *testing.T) {
 }
 
 func TestUpdate_SidebarEnterCancelsLyrics(t *testing.T) {
-	targets := []string{TitleHome, TitleLibrary, LofiStreamTitle}
+	targets := []string{TitleHome, TitleLibrary, TitleLikedSongs, TitleHistory, LofiStreamTitle}
 
 	for _, target := range targets {
 		t.Run(target, func(t *testing.T) {
@@ -1637,12 +1637,8 @@ func TestSidebarEnter_OpensLofiStream(t *testing.T) {
 	t.Parallel()
 
 	model := newTestModel()
-	model.SideBarList.SetItems([]list.Item{
-		types.SidebarItem{Name: TitleHome, Icon: HomeIcon},
-		types.SidebarItem{Name: TitleLibrary, Icon: BookmarkIcon},
-		types.SidebarItem{Name: LofiStreamTitle, Icon: LofiIcon},
-	})
-	model.SideBarList.Select(2)
+	model.SideBarList.SetItems(DefaultSidebarItems())
+	selectSidebarSection(t, &model.SideBarList, types.SidebarSectionLofi)
 
 	updated, _ := model.handleSidebarEnter()
 	if updated.MainViewMode != NormalMode {
@@ -2529,13 +2525,59 @@ type recordedDBusSignal struct {
 
 type stubMusicClient struct {
 	genconnect.MusicServiceClient
-	checkSavedCalls int
-	savedResp       bool
+	checkSavedCalls    int
+	savedResp          bool
+	savedCalls         int
+	savedLimit         int32
+	savedTracks        []*musicpb.Song
+	savedErr           error
+	savedNilResp       bool
+	historyCalls       int
+	historyLimit       int32
+	historyTracks      []*musicpb.Song
+	historyErr         error
+	historyNilResp     bool
+	addHistoryCalls    int
+	lastHistoryVideoID string
+	addHistoryErr      error
 }
 
 func (s *stubMusicClient) CheckUserSavedTrack(_ context.Context, _ *musicpb.CheckUserSavedTrackRequest) (*musicpb.CheckUserSavedTrackResponse, error) {
 	s.checkSavedCalls++
 	return &musicpb.CheckUserSavedTrackResponse{IsSaved: s.savedResp}, nil
+}
+
+func (s *stubMusicClient) AddHistoryItem(_ context.Context, req *musicpb.AddHistoryItemRequest) (*musicpb.AddHistoryItemResponse, error) {
+	s.addHistoryCalls++
+	s.lastHistoryVideoID = req.VideoId
+	if s.addHistoryErr != nil {
+		return nil, s.addHistoryErr
+	}
+	return &musicpb.AddHistoryItemResponse{Success: true}, nil
+}
+
+func (s *stubMusicClient) GetUserSavedTracks(_ context.Context, req *musicpb.GetUserSavedTracksRequest) (*musicpb.GetUserSavedTracksResponse, error) {
+	s.savedCalls++
+	s.savedLimit = req.Limit
+	if s.savedErr != nil {
+		return nil, s.savedErr
+	}
+	if s.savedNilResp {
+		return nil, nil //nolint:nilnil // simulates nil RPC response for defensive handling test
+	}
+	return &musicpb.GetUserSavedTracksResponse{Tracks: s.savedTracks, Total: int32(len(s.savedTracks))}, nil
+}
+
+func (s *stubMusicClient) GetUserTopItems(_ context.Context, req *musicpb.GetUserTopItemsRequest) (*musicpb.GetUserTopItemsResponse, error) {
+	s.historyCalls++
+	s.historyLimit = req.Limit
+	if s.historyErr != nil {
+		return nil, s.historyErr
+	}
+	if s.historyNilResp {
+		return nil, nil //nolint:nilnil // simulates nil RPC response for defensive handling test
+	}
+	return &musicpb.GetUserTopItemsResponse{Tracks: s.historyTracks, Total: int32(len(s.historyTracks))}, nil
 }
 
 func newTestPlayerWithControls(playing bool) (*types.Player, *int, *int) {

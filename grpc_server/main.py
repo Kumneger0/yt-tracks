@@ -442,6 +442,17 @@ class Service(MusicService):
         songs_list = [to_proto_song(song) for song in songs_data[:limit]]
         return music_pb2.GetUserTopItemsResponse(tracks=songs_list, total=len(songs_list))
     @override
+    async def add_history_item(self, request, ctx) -> music_pb2.AddHistoryItemResponse:
+        video_id = (request.video_id or "").strip()
+        if not video_id:
+            return music_pb2.AddHistoryItemResponse(success=False, error="video_id is required")
+        client = self._get_client_for_request(ctx)
+        success = await asyncio.to_thread(client.add_history_item, video_id=video_id)
+        return music_pb2.AddHistoryItemResponse(
+            success=success,
+            error="" if success else "failed to record history item",
+        )
+    @override
     async def check_user_saved_track(self, request, ctx) -> music_pb2.CheckUserSavedTrackResponse:
         client = self._get_client_for_request(ctx)
         is_saved = await asyncio.to_thread(client.check_user_saved_track, video_id=request.video_id)
