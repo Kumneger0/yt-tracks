@@ -311,7 +311,14 @@ func renderSearchBar(model *Model, width int) string {
 	if width < 20 {
 		width = 20
 	}
-	model.Search.Width = width - 6
+	var chip string
+	chipGap := 0
+	if model.SearchFilter != SearchFilterAll {
+		chip = lipgloss.NewStyle().Foreground(accentColor).Bold(true).Render("[" + searchFilterLabel(model.SearchFilter) + "]")
+		chipGap = lipgloss.Width(chip) + 2
+	}
+	inputWidth := max(width-6-chipGap, 6)
+	model.Search.Width = inputWidth
 
 	box := lipgloss.NewStyle().
 		Width(width).
@@ -327,6 +334,13 @@ func renderSearchBar(model *Model, width int) string {
 		content = dimmerStyle.Render("🔍 Search tracks, artists, playlists...")
 	} else {
 		content = strings.TrimRight(model.Search.View(), "\n")
+	}
+	if chip != "" {
+		innerWidth := max(width-2, 10)
+		leftMax := max(innerWidth-lipgloss.Width(chip)-1, 4)
+		left := lipgloss.NewStyle().MaxWidth(leftMax).Render(content)
+		gap := max(innerWidth-lipgloss.Width(left)-lipgloss.Width(chip), 1)
+		content = left + strings.Repeat(" ", gap) + chip
 	}
 	return strings.TrimRight(box.Render(content), "\n")
 }
@@ -552,6 +566,9 @@ func renderPlayerControls(model *Model) string {
 			if model.canNavigateBack() {
 				parts = append(parts, hint("bksp", "back"))
 			}
+			if model.MainViewMode == SearchResultMode {
+				parts = append(parts, hint("f/1-6", "tabs"))
+			}
 			appendFilterAndTrackHints()
 			parts = append(parts,
 				hint("tab", "queue"),
@@ -589,6 +606,7 @@ func renderPlayerControls(model *Model) string {
 	case model.FocusedOn == SearchBar:
 		parts = append(parts,
 			hint("enter", "search"),
+			hint("ctrl+f", "filter"),
 			hint("esc", "cancel"),
 		)
 	default:

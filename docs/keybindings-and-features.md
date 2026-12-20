@@ -48,6 +48,8 @@ Install both using your OS package manager:
 | `Tab` | Global | Cycle focus forward (Sidebar &rarr; Main View &rarr; Queue &rarr; Player) |
 | `Shift + Tab` | Global | Cycle focus backward |
 | `Ctrl + k` | Global | Jump directly to Search Bar focus |
+| `f` / `F` / `1`-`6` | Search Results | Cycle or jump between search filter tabs (`All`, `Songs`, `Albums`, `Artists`, `Playlists`, `Podcasts`) |
+| `Ctrl + f` | Search Bar / Results | Cycle search filter tab |
 | `/` | Main View / Queue / Related | Quick fuzzy-filter the current list (by title or artist/description) |
 | `j` / `Down` | List / Lyrics | Navigate list item down / Scroll lyrics down |
 | `k` / `Up` | List / Lyrics | Navigate list item up / Scroll lyrics up |

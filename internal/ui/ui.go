@@ -166,6 +166,9 @@ type Model struct {
 	YtMusicClient            genconnect.MusicServiceClient
 	DBusConn                 *Instance
 	SearchQuery              string
+	SearchFilter             SearchFilter
+	searchResultFilter       SearchFilter
+	searchCache              map[searchCacheKey][]list.Item
 	IsSearchLoading          bool
 	SearchResult             list.Model
 	PaginationInfo           *types.PaginationInfo
@@ -282,14 +285,22 @@ func (m Model) View() string {
 	var mainView string
 	switch {
 	case m.IsSearchLoading:
+		loadingHeader := breadcrumb
+		if m.MainViewMode == SearchResultMode {
+			loadingHeader = renderSearchFilterHeader(&m, dimensions.MainWidth)
+		}
 		loadingText := dimmerStyle.Render("  ⟳ Loading...")
 		mainView = getStyle(&m, dimensions.ContentHeight, dimensions.MainWidth, MainView).Render(
-			lipgloss.JoinVertical(lipgloss.Top, searchBar, breadcrumb, loadingText),
+			lipgloss.JoinVertical(lipgloss.Top, searchBar, loadingHeader, loadingText),
 		)
 	case m.MainViewMode == SearchResultMode:
-		resultHeader := appendFilterBadge(titleStyle.Render("  Search Results"), &m.SearchResult, dimensions.MainWidth)
+		resultHeader := renderSearchFilterHeader(&m, dimensions.MainWidth)
+		searchContent := lipgloss.NewStyle().Padding(1, 0, 0, 0).Render(renderListView(m.SearchResult))
+		if len(m.SearchResult.Items()) == 0 && !m.SearchResult.SettingFilter() && !m.SearchResult.IsFiltered() && strings.TrimSpace(m.SearchQuery) != "" {
+			searchContent = renderEmptySearchResults(m.SearchQuery, m.SearchFilter, dimensions.MainWidth, dimensions.ContentHeight)
+		}
 		mainView = getStyle(&m, dimensions.ContentHeight, dimensions.MainWidth, MainView).Render(
-			lipgloss.JoinVertical(lipgloss.Top, searchBar, resultHeader, lipgloss.NewStyle().Padding(1, 0, 0, 0).Render(renderListView(m.SearchResult))),
+			lipgloss.JoinVertical(lipgloss.Top, searchBar, resultHeader, searchContent),
 		)
 	case m.MainViewMode == LyricsMode:
 		trackName := ""

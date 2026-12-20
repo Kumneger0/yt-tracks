@@ -603,24 +603,36 @@ func (m Model) handleUpdateHomePageContentMessage(msg types.UpdateHomePageConten
 }
 
 func (m Model) handleSearchResultMessage(msg types.SearchResultMsg) (tea.Model, tea.Cmd) {
+	if msg.Generation != 0 && msg.Generation != m.navigationGen {
+		return m, nil
+	}
 	var alertCmd tea.Cmd
 	if msg.Err != nil {
 		m.IsSearchLoading = false
 		if errors.Is(msg.Err, context.Canceled) {
 			return m, nil
 		}
+		m.SearchFilter = m.searchResultFilter
 		alertCmd = m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
 		return m, alertCmd
 	}
 	if msg.Result == nil {
+		m.IsSearchLoading = false
 		return m, nil
 	}
-	m.FocusedOn = MainView
+	if msg.Query != "" {
+		if m.searchCache == nil {
+			m.searchCache = make(map[searchCacheKey][]list.Item)
+		}
+		m.searchCache[searchCacheKey{query: msg.Query, filter: msg.Filter}] = slices.Clone(msg.Result.Items)
+	}
+	if msg.Query != "" || msg.Filter != "" {
+		m.searchResultFilter = msg.Filter
+	}
 	m.MainViewMode = SearchResultMode
 	model := m.getSearchResultModel(msg.Result)
 	m = model
-	m.IsSearchLoading = false
-	m.Search.Blur()
+	m.focusSearchResults()
 	return m, nil
 }
 
@@ -1059,6 +1071,11 @@ func (m Model) handleInputMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m.updateFocusedAndAlert(msg)
 	case tea.MouseMsg:
+		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
+			if target, ok := hitTestSearchFilterTab(&m, msg.X, msg.Y); ok {
+				return m.selectSearchFilter(target)
+			}
+		}
 		x := msg.X
 		y := msg.Y
 		if x > m.LibraryWidth && x <= (m.LibraryWidth+m.MainViewWidth) && y <= (m.Height-m.PlayerSectionHeight) {
@@ -1155,7 +1172,7 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (Model, tea.Cmd, bool) {
 		model, cmd := m.handleEnterKey()
 		return model, cmd, false
 	default:
-		return m, nil, false
+		return m.handleSearchFilterKey(key)
 	}
 }
 
@@ -1201,6 +1218,36 @@ func (m Model) handleSearchFocusKey() (Model, tea.Cmd) {
 	return m, m.Search.Focus()
 }
 
+func (m Model) handleSearchFilterKey(key string) (Model, tea.Cmd, bool) {
+	if key == "ctrl+f" {
+		if m.FocusedOn == SearchBar {
+			return m.cycleSearchBarFilter(), nil, true
+		}
+		if m.FocusedOn == MainView && m.MainViewMode == SearchResultMode {
+			model, cmd := m.selectSearchFilter(nextSearchFilter(m.SearchFilter, 1))
+			return model, cmd, true
+		}
+		return m, nil, false
+	}
+	if m.FocusedOn != MainView || m.MainViewMode != SearchResultMode {
+		return m, nil, false
+	}
+	switch key {
+	case "f":
+		model, cmd := m.selectSearchFilter(nextSearchFilter(m.SearchFilter, 1))
+		return model, cmd, true
+	case "F":
+		model, cmd := m.selectSearchFilter(nextSearchFilter(m.SearchFilter, -1))
+		return model, cmd, true
+	default:
+		if target, ok := searchFilterForDigitKey(key); ok {
+			model, cmd := m.selectSearchFilter(target)
+			return model, cmd, true
+		}
+		return m, nil, false
+	}
+}
+
 func (m Model) handleBackspaceKey() (Model, tea.Cmd) {
 	if m.FocusedOn == SearchBar || m.MainViewMode == LyricsMode {
 		return m, nil
@@ -1210,6 +1257,9 @@ func (m Model) handleBackspaceKey() (Model, tea.Cmd) {
 
 func (m Model) handleEscapeKey() (Model, tea.Cmd) {
 	if m.FocusedOn == SearchBar {
+		if m.MainViewMode == SearchResultMode && !m.IsSearchLoading {
+			m.SearchFilter = m.searchResultFilter
+		}
 		m.Search.Blur()
 		m.FocusedOn = SideView
 		return m, nil
@@ -3132,73 +3182,7 @@ func (m Model) handleRelatedContentItemEnter(selectedItem types.SongRelatedConte
 }
 
 func (m Model) handleSearchBarEnter() (Model, tea.Cmd) {
-	m.cancelLyrics()
-	m.cancelNavigation()
-	m.clearNavHistory()
-	query := m.Search.Value()
-	if query == m.SearchQuery && len(m.SearchResult.Items()) > 0 {
-		m.IsSearchLoading = false
-		m.MainViewMode = SearchResultMode
-		m.Search.Blur()
-		m.FocusedOn = MainView
-		updateDelegate(&m)
-		return m, nil
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	m.navigationCancel = cancel
-
-	loadingCmd := SendLoadingCmd()
-	searchingCmd := func() tea.Msg {
-		defer cancel()
-
-		searchResults, err := m.YtMusicClient.GetSearchResults(ctx, &musicpb.GetSearchResultsRequest{
-			Query: query,
-		})
-		if ctx.Err() != nil {
-			return nil
-		}
-		if err != nil {
-			slog.Error(err.Error())
-			return types.SearchResultMsg{
-				Result: nil,
-				Err:    err,
-			}
-		}
-
-		var items []list.Item
-		if searchResults != nil {
-			for _, s := range searchResults.Songs {
-				items = append(items, types.SearchResultSongItem{SearchResultSong: s})
-			}
-			for _, a := range searchResults.Artists {
-				items = append(items, types.SearchResultArtistItem{SearchResultArtist: a})
-			}
-			for _, p := range searchResults.Playlists {
-				items = append(items, types.SearchResultPlaylistItem{SearchResultPlaylist: p})
-			}
-			for _, al := range searchResults.Albums {
-				items = append(items, types.SearchResultAlbumItem{SearchResultAlbum: al})
-			}
-			for _, pod := range searchResults.Podcasts {
-				items = append(items, types.SearchResultPodcastItem{SearchResultPodcast: pod})
-			}
-			for _, ep := range searchResults.Episodes {
-				items = append(items, types.SearchResultEpisodeItem{SearchResultEpisode: ep})
-			}
-		}
-
-		searchResult := &types.SearchResponse{
-			Items: items,
-		}
-
-		return types.SearchResultMsg{
-			Result: searchResult,
-			Err:    nil,
-		}
-	}
-	m.SearchQuery = query
-	return m, tea.Batch(loadingCmd, searchingCmd)
+	return m.executeSearch(m.Search.Value(), m.SearchFilter)
 }
 
 func (m Model) fetchArtistTracks(ctx context.Context, artistID string) tea.Msg {

@@ -22,6 +22,8 @@ type navEntry struct {
 	filterApplied    bool
 	paginationInfo   *types.PaginationInfo
 	homePageNotice   string
+	searchQuery      string
+	searchFilter     SearchFilter
 }
 
 func clonePaginationInfo(info *types.PaginationInfo) *types.PaginationInfo {
@@ -78,6 +80,8 @@ func (m *Model) pushNavHistory() {
 		filterApplied:    isFiltered,
 		paginationInfo:   clonePaginationInfo(m.PaginationInfo),
 		homePageNotice:   m.HomePageNotice,
+		searchQuery:      m.SearchQuery,
+		searchFilter:     m.SearchFilter,
 	}
 	m.navHistory = append(m.navHistory, entry)
 	if len(m.navHistory) > maxNavHistory {
@@ -116,6 +120,9 @@ func (m *Model) restoreNavEntry(entry navEntry) {
 		m.HomePageList = rebuilt
 	case SearchResultMode:
 		m.SearchResult = rebuilt
+		m.SearchQuery = entry.searchQuery
+		m.SearchFilter = entry.searchFilter
+		m.searchResultFilter = entry.searchFilter
 	default:
 		m.SelectedPlayListItems = rebuilt
 	}
