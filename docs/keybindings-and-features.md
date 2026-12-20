@@ -52,7 +52,8 @@ Install both using your OS package manager:
 | `j` / `Down` | List / Lyrics | Navigate list item down / Scroll lyrics down |
 | `k` / `Up` | List / Lyrics | Navigate list item up / Scroll lyrics up |
 | `Enter` | Main View | Play selected track or open album / playlist / section |
-| `Esc` | Filter / Search / Home / Modals | Clear active filter, unfocus search bar (returns focus to sidebar), return to main Home sections view, or close active modal |
+| `Backspace` | Main View / Queue / Player | Step back through navigation history (album / playlist / artist &rarr; previous view) |
+| `Esc` | Filter / Nav / Search / Modals | Clear active filter, step back in navigation history, unfocus search bar (returns focus to sidebar), or close active modal |
 | `?` | Global (Non-Input) | Toggle keyboard shortcuts help overlay |
 
 ### Queue, Playlist & Track Management
