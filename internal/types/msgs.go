@@ -27,6 +27,7 @@ type UpdatePlaylistMsg struct {
 	Playlist       []*PlaylistTrackObject
 	Err            error
 	PaginationInfo *PaginationInfo
+	Generation     uint64
 }
 
 var PlayedSecondsUpdateChan = make(chan PlayedSecondsUpdateMsg)
@@ -220,12 +221,14 @@ type HomePageResponseMsg struct {
 }
 
 type UpdateHomePageContentMsg struct {
-	Item HomePageSectionItem
+	Item       HomePageSectionItem
+	Generation uint64
 }
 
 type PlaylistDetailMsg struct {
-	Playlist *musicpb.GetPlaylistItemsResponse
-	Err      error
+	Playlist   *musicpb.GetPlaylistItemsResponse
+	Err        error
+	Generation uint64
 }
 
 type GetLibraryMsg struct {

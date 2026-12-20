@@ -18,7 +18,10 @@ func sendBackspace(model Model) Model {
 	return updated.(Model)
 }
 
-const testNavSecondSection = "Section Two"
+const (
+	testNavFirstSection  = "Section One"
+	testNavSecondSection = "Section Two"
+)
 
 func TestNav_SearchToDetailAndBackRestoresState(t *testing.T) {
 	model := makeFilterTestModel()
@@ -66,9 +69,9 @@ func TestNav_LibraryToPlaylistAndBackPreservesFilterAndCursor(t *testing.T) {
 	model.SelectedPlayListItems.Title = TitleLibrary
 	model.BreadcrumbItems = []types.Breadcrumb{{Name: TitleLibrary, Icon: BookmarkIcon}}
 	model.SelectedPlayListItems.SetItems([]list.Item{
-		types.PlaylistItem{Playlist: &musicpb.Playlist{PlaylistId: "PL1", Title: "Chill Mix 1"}},
-		types.PlaylistItem{Playlist: &musicpb.Playlist{PlaylistId: "PL2", Title: "Rock Mix"}},
-		types.PlaylistItem{Playlist: &musicpb.Playlist{PlaylistId: "PL3", Title: "Chill Mix 2"}},
+		types.PlaylistItem{Playlist: &musicpb.Playlist{PlaylistId: "PL-CHILL-1", Title: "Chill Mix 1"}},
+		types.PlaylistItem{Playlist: &musicpb.Playlist{PlaylistId: "PL-ROCK", Title: "Rock Mix"}},
+		types.PlaylistItem{Playlist: &musicpb.Playlist{PlaylistId: "PL-CHILL-2", Title: "Chill Mix 2"}},
 	})
 	model.SelectedPlayListItems.SetFilterText("chill")
 	model.SelectedPlayListItems.Select(1)
@@ -90,7 +93,7 @@ func TestNav_LibraryToPlaylistAndBackPreservesFilterAndCursor(t *testing.T) {
 	assert.Equal(t, 1, model.SelectedPlayListItems.Index())
 	selected, ok := model.SelectedPlayListItems.SelectedItem().(types.PlaylistItem)
 	require.True(t, ok)
-	assert.Equal(t, "PL3", selected.PlaylistId)
+	assert.Equal(t, "PL-CHILL-2", selected.PlaylistId)
 }
 
 func TestNav_MultiLevelHomeDrillDownAndBack(t *testing.T) {
@@ -101,7 +104,7 @@ func TestNav_MultiLevelHomeDrillDownAndBack(t *testing.T) {
 	model.BreadcrumbItems = []types.Breadcrumb{{Name: TitleHome, Icon: HomeIcon}}
 	model.HomePageData = &musicpb.GetHomePageResponse{
 		Sections: []*musicpb.HomePageSection{
-			{Title: "First Section"},
+			{Title: testNavFirstSection},
 			{
 				Title: testNavSecondSection,
 				Contents: []*musicpb.HomePageContent{
@@ -112,7 +115,7 @@ func TestNav_MultiLevelHomeDrillDownAndBack(t *testing.T) {
 		},
 	}
 	model.HomePageList.SetItems([]list.Item{
-		types.HomePageSectionItem{SectionTitle: "First Section", Index: 0},
+		types.HomePageSectionItem{SectionTitle: testNavFirstSection, Index: 0},
 		types.HomePageSectionItem{SectionTitle: testNavSecondSection, Index: 1},
 	})
 	model.HomePageList.Select(1)
@@ -252,7 +255,8 @@ func TestNav_BackspaceCancelsInFlightDetailRequest(t *testing.T) {
 		capturedErr = ctx.Err()
 		return types.UpdatePlaylistMsg{Playlist: []*types.PlaylistTrackObject{}}
 	})
-	model.IsSearchLoading = true
+	// Loading state must be set synchronously without a separate SearchingMsg.
+	assert.True(t, model.IsSearchLoading)
 	require.NotNil(t, navCmd)
 
 	// Press Backspace before fetch finishes.
@@ -260,20 +264,9 @@ func TestNav_BackspaceCancelsInFlightDetailRequest(t *testing.T) {
 	assert.Equal(t, SearchResultMode, model.MainViewMode)
 	assert.False(t, model.IsSearchLoading)
 
-	// Running the fetch command now should observe canceled context and return nil.
-	batchMsgs := navCmd()
-	if batch, ok := batchMsgs.(tea.BatchMsg); ok {
-		for _, subCmd := range batch {
-			if subCmd == nil {
-				continue
-			}
-			msg := subCmd()
-			if _, isLoading := msg.(types.SearchingMsg); isLoading {
-				continue
-			}
-			assert.Nil(t, msg)
-		}
-	}
+	// Running the fetch command now should observe canceled context and return nil (no SearchingMsg).
+	msg := navCmd()
+	assert.Nil(t, msg)
 	assert.ErrorIs(t, capturedErr, context.Canceled)
 
 	// Delayed canceled errors must not surface an alert error.
@@ -281,6 +274,113 @@ func TestNav_BackspaceCancelsInFlightDetailRequest(t *testing.T) {
 	assert.Nil(t, errCmd)
 	_, detailErrCmd := model.Update(types.PlaylistDetailMsg{Err: context.Canceled})
 	assert.Nil(t, detailErrCmd)
+}
+
+func TestNav_EscapeBackPreservesRestoredListFilter(t *testing.T) {
+	model := makeFilterTestModel()
+	model.FocusedOn = MainView
+	model.MainViewMode = NormalMode
+	model.SelectedPlayListItems.Title = TitleLibrary
+	model.BreadcrumbItems = []types.Breadcrumb{{Name: TitleLibrary, Icon: BookmarkIcon}}
+	model.SelectedPlayListItems.SetItems([]list.Item{
+		types.PlaylistItem{Playlist: &musicpb.Playlist{PlaylistId: "PL-LIB-1", Title: "Chill Mix"}},
+		types.PlaylistItem{Playlist: &musicpb.Playlist{PlaylistId: "PL-LIB-2", Title: "Rock Mix"}},
+	})
+	model.SelectedPlayListItems.SetFilterText("chill")
+	require.True(t, model.SelectedPlayListItems.IsFiltered())
+
+	model, _ = model.navigateToDetailView("Chill Mix", func(ctx context.Context) tea.Msg {
+		return types.UpdatePlaylistMsg{}
+	})
+	track := makeTrack("t1", "Song One", "Artist")
+	updated, _ := model.Update(types.UpdatePlaylistMsg{Playlist: []*types.PlaylistTrackObject{&track}})
+	model = updated.(Model)
+	require.False(t, model.SelectedPlayListItems.IsFiltered())
+
+	// Esc restores Library and must NOT forward Esc to the restored list to clear its saved filter.
+	model, _ = sendKey(model, "esc")
+	assert.Equal(t, TitleLibrary, model.SelectedPlayListItems.Title)
+	assert.True(t, model.SelectedPlayListItems.IsFiltered())
+	assert.Equal(t, "chill", model.SelectedPlayListItems.FilterValue())
+	assert.Len(t, model.SelectedPlayListItems.VisibleItems(), 1)
+}
+
+func TestNav_StaleNavigationMessagesRejectedByGeneration(t *testing.T) {
+	model := makeFilterTestModel()
+	model.FocusedOn = MainView
+	model.MainViewMode = HomePageMode
+	model.HomePageViewMode = HomePageSectionView
+	model.HomePageData = &musicpb.GetHomePageResponse{
+		Sections: []*musicpb.HomePageSection{
+			{Title: testNavFirstSection, Contents: []*musicpb.HomePageContent{{Title: "Card A", PlaylistId: "PLA"}}},
+		},
+	}
+	model.HomePageList.SetItems([]list.Item{
+		types.HomePageSectionItem{SectionTitle: testNavFirstSection, Index: 0},
+	})
+
+	// Capture an UpdateHomePageContentMsg, then cancel navigation before delivering it.
+	model, sectionCmd := sendKey(model, "enter")
+	require.NotNil(t, sectionCmd)
+	staleHomeMsg := sectionCmd()
+	model.cancelNavigation()
+	updated, _ := model.Update(staleHomeMsg)
+	model = updated.(Model)
+	assert.Equal(t, HomePageSectionView, model.HomePageViewMode)
+
+	// Start a playlist detail fetch, capture its stamped PlaylistDetailMsg, then go back.
+	model, detailCmd := model.navigateToDetailView("Card A", func(ctx context.Context) tea.Msg {
+		return types.PlaylistDetailMsg{
+			Playlist: &musicpb.GetPlaylistItemsResponse{Tracks: []*musicpb.Song{{VideoId: "x1", Title: "Stale Song"}}},
+		}
+	})
+	staleDetailMsg, ok := detailCmd().(types.PlaylistDetailMsg)
+	require.True(t, ok)
+	require.NotZero(t, staleDetailMsg.Generation)
+
+	model = sendBackspace(model)
+	assert.Equal(t, HomePageMode, model.MainViewMode)
+
+	// Delivering the stale PlaylistDetailMsg must be ignored.
+	updated, followUp := model.Update(staleDetailMsg)
+	model = updated.(Model)
+	assert.Nil(t, followUp)
+	assert.Equal(t, HomePageMode, model.MainViewMode)
+
+	// Even if a follow-up UpdatePlaylistMsg with the stale generation arrives, it must be ignored.
+	staleTrack := makeTrack("x1", "Stale Song", "Artist")
+	updated, _ = model.Update(types.UpdatePlaylistMsg{
+		Playlist:   []*types.PlaylistTrackObject{&staleTrack},
+		Generation: staleDetailMsg.Generation,
+	})
+	model = updated.(Model)
+	assert.Equal(t, HomePageMode, model.MainViewMode)
+}
+
+func TestNav_CachedSearchCancelsDetailFetchAndClearsLoading(t *testing.T) {
+	model := makeFilterTestModel()
+	model.FocusedOn = MainView
+	model.MainViewMode = SearchResultMode
+	model.SearchQuery = "lofi"
+	model.Search.SetValue("lofi")
+	model.SearchResult.SetItems([]list.Item{makeTrack("s1", "Cached Track", "Artist")})
+
+	var capturedErr error
+	model, detailCmd := model.navigateToDetailView("Slow Playlist", func(ctx context.Context) tea.Msg {
+		capturedErr = ctx.Err()
+		return types.UpdatePlaylistMsg{Playlist: []*types.PlaylistTrackObject{}}
+	})
+	require.True(t, model.IsSearchLoading)
+
+	// Pressing Enter in SearchBar with the cached query cancels the detail fetch and clears loading.
+	model.FocusedOn = SearchBar
+	model, _ = model.handleSearchBarEnter()
+	assert.False(t, model.IsSearchLoading)
+	assert.Equal(t, SearchResultMode, model.MainViewMode)
+	assert.Equal(t, MainView, model.FocusedOn)
+
+	assert.Nil(t, detailCmd())
+	assert.ErrorIs(t, capturedErr, context.Canceled)
 }
 
 func TestNav_RootNavigationClearsHistoryAndStackCaps(t *testing.T) {

@@ -131,6 +131,7 @@ func (m *Model) navigateBack() (Model, tea.Cmd) {
 		return *m, nil
 	}
 	if m.MainViewMode == HomePageMode && m.HomePageViewMode == HomePageContentView && m.HomePageData != nil {
+		m.cancelNavigation()
 		items := make([]list.Item, 0, len(m.HomePageData.Sections))
 		for idx, section := range m.HomePageData.Sections {
 			items = append(items, types.HomePageSectionItem{
