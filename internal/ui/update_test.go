@@ -2552,6 +2552,62 @@ type stubMusicClient struct {
 	searchErr          error
 	searchResp         *musicpb.GetSearchResultsResponse
 	searchByFilter     map[string]*musicpb.GetSearchResultsResponse
+	trackCalls         int
+	lastTrackVideoID   string
+	trackResp          *musicpb.GetTrackResponse
+	trackErr           error
+	playlistCalls      int
+	lastPlaylistID     string
+	playlistResp       *musicpb.GetPlaylistItemsResponse
+	playlistErr        error
+	albumCalls         int
+	lastAlbumBrowseID  string
+	albumResp          *musicpb.GetAlbumTracksResponse
+	albumErr           error
+	watchCalls         int
+	lastWatchVideoID   string
+}
+
+func (s *stubMusicClient) GetTrack(_ context.Context, req *musicpb.GetTrackRequest) (*musicpb.GetTrackResponse, error) {
+	s.trackCalls++
+	s.lastTrackVideoID = req.VideoId
+	if s.trackErr != nil {
+		return nil, s.trackErr
+	}
+	if s.trackResp != nil {
+		return s.trackResp, nil
+	}
+	return &musicpb.GetTrackResponse{}, nil
+}
+
+func (s *stubMusicClient) GetPlaylistItems(_ context.Context, req *musicpb.GetPlaylistItemsRequest) (*musicpb.GetPlaylistItemsResponse, error) {
+	s.playlistCalls++
+	s.lastPlaylistID = req.PlaylistId
+	if s.playlistErr != nil {
+		return nil, s.playlistErr
+	}
+	if s.playlistResp != nil {
+		return s.playlistResp, nil
+	}
+	return &musicpb.GetPlaylistItemsResponse{}, nil
+}
+
+func (s *stubMusicClient) GetAlbumTracks(_ context.Context, req *musicpb.GetAlbumTracksRequest) (*musicpb.GetAlbumTracksResponse, error) {
+	s.albumCalls++
+	s.lastAlbumBrowseID = req.BrowseId
+	if s.albumErr != nil {
+		return nil, s.albumErr
+	}
+	if s.albumResp != nil {
+		return s.albumResp, nil
+	}
+	return &musicpb.GetAlbumTracksResponse{}, nil
+}
+
+func (s *stubMusicClient) GetWatchPlaylistItems(_ context.Context, req *musicpb.GetWatchPlaylistItemsRequest) (*musicpb.GetWatchPlaylistItemsResponse, error) {
+	s.watchCalls++
+	s.lastWatchVideoID = req.VideoId
+	return &musicpb.GetWatchPlaylistItemsResponse{}, nil
 }
 
 func (s *stubMusicClient) GetSearchResults(_ context.Context, req *musicpb.GetSearchResultsRequest) (*musicpb.GetSearchResultsResponse, error) {

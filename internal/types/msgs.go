@@ -55,6 +55,24 @@ type StartLofiStreamMsg struct {
 	StationQuery string
 }
 
+type StartDirectPlayMsg struct {
+	Target string
+}
+
+type DirectPlayResolvedMsg struct {
+	Generation   uint64
+	Target       string
+	Title        string
+	IsSearch     bool
+	IsCollection bool
+	SearchResp   *SearchResponse
+	Filter       SearchFilter
+	Tracks       []*PlaylistTrackObject
+	StartIndex   int
+	Track        *PlaylistTrackObject
+	Err          error
+}
+
 type LoadHomePageMsg struct{}
 
 type LoadLofiDirectoryMsg struct{}
@@ -259,6 +277,7 @@ type RelatedSongsMsg struct {
 }
 type WatchPlaylistItemsMsg struct {
 	SourceID           string
+	PlaybackGen        uint64
 	WatchPlaylistItems *musicpb.GetWatchPlaylistItemsResponse
 	Err                error
 }

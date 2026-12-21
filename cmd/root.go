@@ -67,6 +67,7 @@ func newRootCmd(version string, debug bool) *cobra.Command {
 	cmd.AddCommand(newExtractCookieCmd())
 	cmd.AddCommand(newSetupCmd())
 	cmd.AddCommand(newLofiStreamCmd())
+	cmd.AddCommand(newPlayCmd())
 	return cmd
 }
 
@@ -211,6 +212,7 @@ func getCLIFlags(cmd *cobra.Command) *CLIFlags {
 type appOptions struct {
 	startLofi   bool
 	lofiStation string
+	playTarget  string
 }
 
 func runApp(cmd *cobra.Command, opts appOptions) error {
@@ -317,8 +319,12 @@ func runApp(cmd *cobra.Command, opts appOptions) error {
 
 	initialBreadcrumbs := []types.Breadcrumb{{Name: ui.TitleHome, Icon: ui.HomeIcon}}
 	initialViewMode := ui.HomePageMode
-	if opts.startLofi {
+	switch {
+	case opts.startLofi:
 		initialBreadcrumbs = []types.Breadcrumb{{Name: ui.LofiStreamTitle, Icon: ui.LofiIcon}}
+		initialViewMode = ui.NormalMode
+	case opts.playTarget != "":
+		initialBreadcrumbs = []types.Breadcrumb{{Name: "Play", Icon: ui.PlayIcon}}
 		initialViewMode = ui.NormalMode
 	}
 
@@ -334,6 +340,7 @@ func runApp(cmd *cobra.Command, opts appOptions) error {
 		Height:             termHeight - 4,
 		StartInLofiMode:    opts.startLofi,
 		InitialLofiStation: opts.lofiStation,
+		InitialPlayTarget:  opts.playTarget,
 		CustomLofiStreams:  lofi.CustomStreams(flags.ConfigFromFile.LofiStreams),
 		Volume:             &initialVolume,
 	}
