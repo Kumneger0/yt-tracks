@@ -18,6 +18,7 @@ import (
 	"github.com/godbus/dbus/v5/prop"
 	musicpb "github.com/kumneger0/yt-tracks/gen"
 	"github.com/kumneger0/yt-tracks/gen/genconnect"
+	"github.com/kumneger0/yt-tracks/internal/config"
 	"github.com/kumneger0/yt-tracks/internal/lofi"
 	"github.com/kumneger0/yt-tracks/internal/queue"
 	"github.com/kumneger0/yt-tracks/internal/types"
@@ -91,10 +92,7 @@ const (
 )
 
 const (
-	defaultVolume = 100
-	minVolume     = 0
-	maxVolume     = 100
-	volumeStep    = 5
+	volumeStep = 5
 )
 
 type RepeatMode int
@@ -186,14 +184,18 @@ type Model struct {
 	NormalViewKind           NormalViewKind
 	StartInLofiMode          bool
 	InitialLofiStation       string
+	InitialLofiStationExact  bool
 	InitialPlayTarget        string
 	CustomLofiStreams        []lofi.Stream
 	LofiDirectoryStreams     []types.LofiStreamItem
 	LofiDirectoryLoaded      bool
 	LofiDirectoryLoading     bool
 	PendingLofiStation       string
+	pendingLofiStationExact  bool
 	Volume                   *int
 	IsMuted                  bool
+	LastLofiStation          string
+	SessionPersister         *SessionPersister
 }
 
 type Instance struct {
@@ -233,10 +235,12 @@ func (ins *Instance) emitSignal(path dbus.ObjectPath, name string, values ...any
 }
 
 func (m Model) Init() tea.Cmd {
+	m.applyPlayerVolume()
 	if m.StartInLofiMode {
 		stationQuery := m.InitialLofiStation
+		exactMatch := m.InitialLofiStationExact
 		startLofiCmd := func() tea.Msg {
-			return types.StartLofiStreamMsg{StationQuery: stationQuery}
+			return types.StartLofiStreamMsg{StationQuery: stationQuery, ExactMatch: exactMatch}
 		}
 		return tea.Batch(m.Alert.Init(), startLofiCmd, tea.SetWindowTitle("yt-tracks"))
 	}
@@ -665,14 +669,14 @@ func (m *Model) IsPlaying() bool {
 
 func (m *Model) currentVolume() int {
 	if m == nil || m.Volume == nil {
-		return defaultVolume
+		return config.DefaultVolume
 	}
-	return min(max(*m.Volume, minVolume), maxVolume)
+	return config.ClampVolume(*m.Volume)
 }
 
 func (m *Model) effectiveVolumeFloat() float64 {
 	if m != nil && m.IsMuted {
 		return 0
 	}
-	return float64(m.currentVolume()) / float64(maxVolume)
+	return float64(m.currentVolume()) / float64(config.MaxVolume)
 }

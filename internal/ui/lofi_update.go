@@ -159,13 +159,20 @@ func (m Model) playLofiStream(stream lofi.Stream, contextTracks []*types.Playlis
 	return m, playCmd
 }
 
-func (m Model) playMatchedLofiStream(streams []lofi.Stream, contextTracks []*types.PlaylistTrackObject, query string) (Model, tea.Cmd) {
+func matchLofiStream(streams []lofi.Stream, query string, exact bool) (int, bool) {
+	if exact {
+		return lofi.MatchStreamExact(streams, query)
+	}
+	return lofi.MatchStream(streams, query)
+}
+
+func (m Model) playMatchedLofiStream(streams []lofi.Stream, contextTracks []*types.PlaylistTrackObject, query string, exact bool) (Model, tea.Cmd) {
 	if len(streams) == 0 {
 		return m, nil
 	}
 
 	var cmds []tea.Cmd
-	selectedIdx, matched := lofi.MatchStream(streams, query)
+	selectedIdx, matched := matchLofiStream(streams, query, exact)
 	if !matched {
 		selectedIdx = 0
 		if strings.TrimSpace(query) != "" {
@@ -220,20 +227,21 @@ func (m Model) openLofiStreamView() (Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
-func (m Model) startLofiStream(stationQuery string) (Model, tea.Cmd) {
+func (m Model) startLofiStream(stationQuery string, exact bool) (Model, tea.Cmd) {
 	m, streams, contextTracks, cmds := m.enterLofiStreamView()
 	if len(contextTracks) == 0 {
 		return m, tea.Batch(cmds...)
 	}
 
 	trimmedQuery := strings.TrimSpace(stationQuery)
-	if _, matched := lofi.MatchStream(streams, stationQuery); !matched && trimmedQuery != "" && !m.LofiDirectoryLoaded {
+	if _, matched := matchLofiStream(streams, stationQuery, exact); !matched && trimmedQuery != "" && !m.LofiDirectoryLoaded {
 		m.PendingLofiStation = stationQuery
+		m.pendingLofiStationExact = exact
 		return m, tea.Batch(cmds...)
 	}
 
 	var playCmd tea.Cmd
-	m, playCmd = m.playMatchedLofiStream(streams, contextTracks, stationQuery)
+	m, playCmd = m.playMatchedLofiStream(streams, contextTracks, stationQuery, exact)
 	cmds = append(cmds, playCmd)
 	return m, tea.Batch(cmds...)
 }
@@ -268,7 +276,9 @@ func (m Model) handleLofiDirectoryLoaded(msg types.LofiDirectoryLoadedMsg) (Mode
 	}
 
 	pending := m.PendingLofiStation
+	pendingExact := m.pendingLofiStationExact
 	m.PendingLofiStation = ""
+	m.pendingLofiStationExact = false
 	if pending == "" || len(streams) == 0 {
 		return m, tea.Batch(cmds...)
 	}
@@ -278,7 +288,7 @@ func (m Model) handleLofiDirectoryLoaded(msg types.LofiDirectoryLoadedMsg) (Mode
 	}
 
 	var playCmd tea.Cmd
-	m, playCmd = m.playMatchedLofiStream(streams, contextTracks, pending)
+	m, playCmd = m.playMatchedLofiStream(streams, contextTracks, pending, pendingExact)
 	if playCmd != nil {
 		cmds = append(cmds, playCmd)
 	}

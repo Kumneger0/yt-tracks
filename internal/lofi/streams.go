@@ -388,7 +388,7 @@ func FormatStreamSubtitle(item types.LofiStreamItem) string {
 	return strings.Join(parts, " · ")
 }
 
-func MatchStream(streams []Stream, query string) (int, bool) {
+func MatchStreamExact(streams []Stream, query string) (int, bool) {
 	if len(streams) == 0 {
 		return -1, false
 	}
@@ -402,6 +402,18 @@ func MatchStream(streams []Stream, query string) (int, bool) {
 			return idx, true
 		}
 	}
+
+	return -1, false
+}
+
+func MatchStream(streams []Stream, query string) (int, bool) {
+	if idx, found := MatchStreamExact(streams, query); found {
+		return idx, true
+	}
+	if len(streams) == 0 {
+		return -1, false
+	}
+	trimmed := strings.ToLower(strings.TrimSpace(query))
 
 	for idx, stream := range streams {
 		if strings.Contains(strings.ToLower(stream.ID), trimmed) ||
@@ -428,6 +440,20 @@ func ToPlaylistTrack(stream Stream) types.PlaylistTrackObject {
 		IsLive:    true,
 		DirectURL: stream.URL,
 	}
+}
+
+func StationIDFromTrack(track types.PlaylistTrackObject) (string, bool) {
+	if track.Track == nil || !strings.HasPrefix(track.Track.VideoId, VideoIDPrefix) {
+		return "", false
+	}
+	stationID := strings.TrimSpace(strings.TrimPrefix(track.Track.VideoId, VideoIDPrefix))
+	if stationID == "" {
+		stationID = strings.TrimSpace(track.Track.Title)
+	}
+	if stationID == "" {
+		return "", false
+	}
+	return stationID, true
 }
 
 func isValidStreamURL(rawURL string) bool {

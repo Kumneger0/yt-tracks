@@ -53,6 +53,7 @@ type SearchingMsg struct{}
 
 type StartLofiStreamMsg struct {
 	StationQuery string
+	ExactMatch   bool
 }
 
 type StartDirectPlayMsg struct {

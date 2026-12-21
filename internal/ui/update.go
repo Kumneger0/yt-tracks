@@ -23,6 +23,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/godbus/dbus/v5"
 	musicpb "github.com/kumneger0/yt-tracks/gen"
+	"github.com/kumneger0/yt-tracks/internal/config"
 	"github.com/kumneger0/yt-tracks/internal/types"
 	"github.com/kumneger0/yt-tracks/internal/youtube"
 	"go.dalton.dog/bubbleup"
@@ -876,7 +877,7 @@ func (m Model) handleWatchPlaylistItemsMessage(msg types.WatchPlaylistItemsMsg) 
 func (m Model) handlePlaylistMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case types.StartLofiStreamMsg:
-		return m.startLofiStream(msg.StationQuery)
+		return m.startLofiStream(msg.StationQuery, msg.ExactMatch)
 	case types.StartDirectPlayMsg:
 		return m.handleStartDirectPlay(msg.Target)
 	case types.DirectPlayResolvedMsg:
@@ -1363,6 +1364,7 @@ func (m Model) handleActionKey(key string) (Model, tea.Cmd) {
 			}
 			m.PlayerProcess = nil
 		}
+		m.SessionPersister.Flush()
 		return m, tea.Quit
 	default:
 		return m, nil
@@ -1997,7 +1999,7 @@ func (m Model) toggleShuffle() (Model, tea.Cmd) {
 	} else {
 		m.restorePlaybackContextOrder()
 	}
-	return m, tea.Batch(m.SyncQueueList(), m.Alert.NewAlertCmd(bubbleup.InfoKey, label))
+	return m, tea.Batch(m.SyncQueueList(), m.Alert.NewAlertCmd(bubbleup.InfoKey, label), m.persistSessionCmd())
 }
 
 func (m Model) cycleRepeatMode() (Model, tea.Cmd) {
@@ -2017,21 +2019,25 @@ func (m Model) cycleRepeatMode() (Model, tea.Cmd) {
 		m.RepeatMode = RepeatOff
 		label = "Repeat: Off"
 	}
-	return m, tea.Batch(m.SyncQueueList(), m.Alert.NewAlertCmd(bubbleup.InfoKey, label))
+	return m, tea.Batch(m.SyncQueueList(), m.Alert.NewAlertCmd(bubbleup.InfoKey, label), m.persistSessionCmd())
 }
 
 func (m Model) adjustVolume(delta int) (Model, tea.Cmd) {
 	if m.FocusedOn == SearchBar {
 		return m, nil
 	}
-	vol := m.currentVolume()
+	prevVol := m.currentVolume()
+	prevMuted := m.IsMuted
 	if delta > 0 && m.IsMuted {
 		m.IsMuted = false
 	}
-	nextVol := min(max(vol+delta, minVolume), maxVolume)
+	nextVol := config.ClampVolume(prevVol + delta)
 	m.Volume = &nextVol
 	m.applyPlayerVolume()
-	return m, nil
+	if nextVol == prevVol && m.IsMuted == prevMuted {
+		return m, nil
+	}
+	return m, m.persistSessionCmd()
 }
 
 func (m Model) toggleMute() (Model, tea.Cmd) {
@@ -2042,7 +2048,7 @@ func (m Model) toggleMute() (Model, tea.Cmd) {
 	m.Volume = &vol
 	m.IsMuted = !m.IsMuted
 	m.applyPlayerVolume()
-	return m, nil
+	return m, m.persistSessionCmd()
 }
 
 func (m *Model) applyPlayerVolume() {
@@ -2220,6 +2226,7 @@ func (m Model) handleTrackEnded() (Model, tea.Cmd) {
 	if m.RepeatMode == RepeatOne && m.SelectedTrack != nil && m.SelectedTrack.Track != nil {
 		track := m.SelectedTrack.PlaylistTrackObject
 		m.PendingLofiStation = ""
+		m.pendingLofiStationExact = false
 		m.PlayedSeconds = 0
 		return m.PlaySelectedMusic(track)
 	}
@@ -2291,6 +2298,7 @@ func (m Model) advanceTrack(isForward, autoAdvance bool) (Model, tea.Cmd) {
 
 	if track != nil {
 		m.PendingLofiStation = ""
+		m.pendingLofiStationExact = false
 		m.PlayedSeconds = 0
 		model, cmd := m.PlaySelectedMusic(*track)
 		m = model
@@ -3323,6 +3331,9 @@ func (m Model) PlaySelectedMusic(selectedMusic types.PlaylistTrackObject) (Model
 		artURL = selectBestThumbnailURL(selectedMusic.Track.Thumbnails)
 	}
 
+	if persistCmd := m.recordLofiStation(selectedMusic); persistCmd != nil {
+		cmds = append(cmds, persistCmd)
+	}
 	cmds = append(cmds, cmd)
 	metadata := getMusicMetadata(MusicMetadata{
 		artistName: artistNames,
@@ -3338,6 +3349,7 @@ func (m Model) PlaySelectedMusic(selectedMusic types.PlaylistTrackObject) (Model
 	m.setMPRISPosition(0)
 	m.setMPRISPlaybackStatus(mprisStatusPlaying)
 	m.PendingLofiStation = ""
+	m.pendingLofiStationExact = false
 	m.PlayedSeconds = 0
 	m.confirmedPlayedSeconds = 0
 	var initialViewCount int64

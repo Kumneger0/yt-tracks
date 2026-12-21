@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"runtime/pprof"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -328,21 +329,40 @@ func runApp(cmd *cobra.Command, opts appOptions) error {
 		initialViewMode = ui.NormalMode
 	}
 
-	initialVolume := 100
+	session := config.LoadSession(runtime.GOOS)
+	initialVolume := session.Volume
+	initialLofiStation := opts.lofiStation
+	initialLofiStationExact := false
+	if opts.startLofi && strings.TrimSpace(initialLofiStation) == "" && session.LastLofiStation != "" {
+		initialLofiStation = session.LastLofiStation
+		initialLofiStationExact = true
+	}
+	sessionPersister := ui.NewSessionPersister(func(state config.SessionState) {
+		if saveErr := config.SaveSession(runtime.GOOS, state); saveErr != nil {
+			slog.Warn("failed to save session state", "err", saveErr)
+		}
+	})
+	defer sessionPersister.Flush()
 	model := ui.Model{
-		BreadcrumbItems:    initialBreadcrumbs,
-		FocusedOn:          ui.SideView,
-		DBusConn:           ins,
-		MainViewMode:       initialViewMode,
-		YtMusicClient:      client,
-		CoreDepsPath:       coreDepsPath,
-		Width:              termWidth - 4,
-		Height:             termHeight - 4,
-		StartInLofiMode:    opts.startLofi,
-		InitialLofiStation: opts.lofiStation,
-		InitialPlayTarget:  opts.playTarget,
-		CustomLofiStreams:  lofi.CustomStreams(flags.ConfigFromFile.LofiStreams),
-		Volume:             &initialVolume,
+		BreadcrumbItems:         initialBreadcrumbs,
+		FocusedOn:               ui.SideView,
+		DBusConn:                ins,
+		MainViewMode:            initialViewMode,
+		YtMusicClient:           client,
+		CoreDepsPath:            coreDepsPath,
+		Width:                   termWidth - 4,
+		Height:                  termHeight - 4,
+		StartInLofiMode:         opts.startLofi,
+		InitialLofiStation:      initialLofiStation,
+		InitialLofiStationExact: initialLofiStationExact,
+		LastLofiStation:         session.LastLofiStation,
+		InitialPlayTarget:       opts.playTarget,
+		CustomLofiStreams:       lofi.CustomStreams(flags.ConfigFromFile.LofiStreams),
+		Volume:                  &initialVolume,
+		IsMuted:                 session.Muted,
+		ShuffleEnabled:          session.Shuffle,
+		RepeatMode:              ui.RepeatModeFromConfig(session.Repeat),
+		SessionPersister:        sessionPersister,
 	}
 
 	dims := ui.CalculateLayoutDimensions(&model)
