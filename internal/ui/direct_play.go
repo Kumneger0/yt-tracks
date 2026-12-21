@@ -174,7 +174,7 @@ func searchResultSongToProto(song *musicpb.SearchResultSong) *musicpb.Song {
 	}
 }
 
-func fetchWatchPlaylistCmd(ytClient genconnect.MusicServiceClient, videoID string) tea.Cmd {
+func fetchWatchPlaylistCmd(ytClient genconnect.MusicServiceClient, videoID string, playbackGen uint64) tea.Cmd {
 	if ytClient == nil || videoID == "" {
 		return nil
 	}
@@ -187,6 +187,7 @@ func fetchWatchPlaylistCmd(ytClient genconnect.MusicServiceClient, videoID strin
 		})
 		return types.WatchPlaylistItemsMsg{
 			SourceID:           videoID,
+			PlaybackGen:        playbackGen,
 			WatchPlaylistItems: watchPlaylistItems,
 			Err:                err,
 		}
@@ -199,7 +200,7 @@ func (m Model) playStandaloneWithWatch(track types.PlaylistTrackObject) (Model, 
 		videoID = track.Track.VideoId
 	}
 	m, playCmd := m.playStandaloneTrack(track)
-	watchCmd := fetchWatchPlaylistCmd(m.YtMusicClient, videoID)
+	watchCmd := fetchWatchPlaylistCmd(m.YtMusicClient, videoID, m.playbackGen)
 	return m, tea.Batch(playCmd, watchCmd)
 }
 
@@ -295,7 +296,7 @@ func resolveDirectPlayPlaylist(ctx context.Context, ytClient genconnect.MusicSer
 	if err == nil && resp != nil {
 		tracks = make([]*types.PlaylistTrackObject, 0, len(resp.Tracks))
 		for _, song := range resp.Tracks {
-			if song == nil {
+			if song == nil || strings.TrimSpace(song.VideoId) == "" {
 				continue
 			}
 			if parsed.VideoID != "" && !foundVideo && song.VideoId == parsed.VideoID {
@@ -351,7 +352,7 @@ func resolveDirectPlayAlbum(ctx context.Context, ytClient genconnect.MusicServic
 	}
 	tracks := make([]*types.PlaylistTrackObject, 0, len(resp.Tracks))
 	for _, song := range resp.Tracks {
-		if song == nil {
+		if song == nil || strings.TrimSpace(song.VideoId) == "" {
 			continue
 		}
 		if len(song.Thumbnails) == 0 && len(resp.Thumbnails) > 0 {
@@ -489,7 +490,7 @@ func (m Model) handleDirectPlayResolved(msg types.DirectPlayResolvedMsg) (tea.Mo
 
 	validTracks := make([]*types.PlaylistTrackObject, 0, len(msg.Tracks))
 	for _, track := range msg.Tracks {
-		if track != nil && track.Track != nil {
+		if track != nil && track.Track != nil && strings.TrimSpace(track.Track.VideoId) != "" {
 			validTracks = append(validTracks, track)
 		}
 	}

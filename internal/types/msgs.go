@@ -277,6 +277,7 @@ type RelatedSongsMsg struct {
 }
 type WatchPlaylistItemsMsg struct {
 	SourceID           string
+	PlaybackGen        uint64
 	WatchPlaylistItems *musicpb.GetWatchPlaylistItemsResponse
 	Err                error
 }

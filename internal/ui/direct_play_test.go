@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -409,4 +410,157 @@ func TestDirectPlay_SearchBarAcceptsYouTubeURLAndBlurs(t *testing.T) {
 	assert.False(t, model.Search.Focused())
 	require.NotNil(t, model.SelectedTrack)
 	assert.Equal(t, testDirectPlayTargetVideo, model.SelectedTrack.Track.VideoId)
+}
+
+func TestDirectPlay_HomeEscapeCancelsAndClearsLoading(t *testing.T) {
+	client := &stubMusicClient{}
+	model := makeSearchFilterTestModel(client)
+	model.MainViewMode = HomePageMode
+	model.HomePageViewMode = HomePageContentView
+	model.HomePageData = &musicpb.GetHomePageResponse{
+		Sections: []*musicpb.HomePageSection{{Title: "Home Picks"}},
+	}
+
+	model, _ = model.handleStartDirectPlay(testDirectPlayYTMVideoURL)
+	assert.True(t, model.IsSearchLoading)
+	assert.Empty(t, model.navHistory)
+
+	// Escape hits the empty-history Home fallback, cancels resolution, and clears loading.
+	model, _ = model.navigateBack()
+	assert.Equal(t, HomePageSectionView, model.HomePageViewMode)
+	assert.False(t, model.IsSearchLoading)
+
+	// A stale completion from an earlier request must not clear loading for a newer request.
+	model, _ = model.handleStartDirectPlay(testDirectPlayShortURL)
+	firstGen := model.navigationGen
+	model, _ = model.handleStartDirectPlay(testDirectPlayYTMVideoURL)
+	require.True(t, model.IsSearchLoading)
+	require.NotEqual(t, firstGen, model.navigationGen)
+
+	updated, staleCmd := model.Update(types.DirectPlayResolvedMsg{
+		Generation: firstGen,
+		Target:     testDirectPlayShortURL,
+		Track:      &types.PlaylistTrackObject{Track: &musicpb.Song{VideoId: "old-vid", Title: "Old"}},
+	})
+	model = updated.(Model)
+	assert.Nil(t, staleCmd)
+	assert.True(t, model.IsSearchLoading)
+}
+
+func TestDirectPlay_StaleWatchResponseRejectedForCollectionWithSameVideo(t *testing.T) {
+	client := &stubMusicClient{}
+	model := makeSearchFilterTestModel(client)
+
+	standalone := types.PlaylistTrackObject{
+		Track: &musicpb.Song{VideoId: testDirectPlayTargetVideo, Title: testDirectPlayTargetTitle},
+	}
+	model, _ = model.playStandaloneWithWatch(standalone)
+	standaloneGen := model.playbackGen
+
+	// Before the standalone watch request completes, user opens a collection starting on the same video ID.
+	updated, _ := model.Update(types.DirectPlayResolvedMsg{
+		Title:        "My Album",
+		IsCollection: true,
+		Tracks: []*types.PlaylistTrackObject{
+			{Track: &musicpb.Song{VideoId: testDirectPlayTargetVideo, Title: testDirectPlayTargetTitle}},
+		},
+		StartIndex: 0,
+	})
+	model = updated.(Model)
+	require.Greater(t, model.playbackGen, standaloneGen)
+	assert.Equal(t, "My Album", model.PlaybackContextName)
+	assert.Len(t, model.PlaybackContext, 1)
+
+	// Stale watch response from the earlier standalone generation must be ignored.
+	updated, staleCmd := model.Update(types.WatchPlaylistItemsMsg{
+		SourceID:    testDirectPlayTargetVideo,
+		PlaybackGen: standaloneGen,
+		WatchPlaylistItems: &musicpb.GetWatchPlaylistItemsResponse{
+			Tracks: []*musicpb.Song{{VideoId: "rec-1", Title: "Unrelated Rec"}},
+		},
+	})
+	model = updated.(Model)
+	assert.Nil(t, staleCmd)
+	assert.Equal(t, "My Album", model.PlaybackContextName)
+	require.Len(t, model.PlaybackContext, 1)
+	assert.Equal(t, testDirectPlayTargetVideo, model.PlaybackContext[0].Track.VideoId)
+
+	// Watch response matching the active standalone generation still expands context.
+	activeModel := makeSearchFilterTestModel(client)
+	activeModel, _ = activeModel.playStandaloneWithWatch(standalone)
+	activeGen := activeModel.playbackGen
+	updated, _ = activeModel.Update(types.WatchPlaylistItemsMsg{
+		SourceID:    testDirectPlayTargetVideo,
+		PlaybackGen: activeGen,
+		WatchPlaylistItems: &musicpb.GetWatchPlaylistItemsResponse{
+			Tracks: []*musicpb.Song{{VideoId: "rec-2", Title: "Related Rec"}},
+		},
+	})
+	activeModel = updated.(Model)
+	require.Len(t, activeModel.PlaybackContext, 1)
+	assert.Equal(t, "rec-2", activeModel.PlaybackContext[0].Track.VideoId)
+}
+
+func TestDirectPlay_SkipsEntriesWithoutVideoID(t *testing.T) {
+	playlistClient := &stubMusicClient{
+		playlistResp: &musicpb.GetPlaylistItemsResponse{
+			Title: "Filtered Mix",
+			Tracks: []*musicpb.Song{
+				{VideoId: "", Title: "Missing ID"},
+				{VideoId: "  ", Title: "Whitespace ID"},
+				{VideoId: "valid-pl-1", Title: "Valid Playlist Track"},
+			},
+		},
+	}
+	playlistMsg := resolveDirectPlayPlaylist(
+		context.Background(),
+		playlistClient,
+		1,
+		parseDirectPlayTarget(testDirectPlayPlaylistURL),
+	)
+	playlistResolved, isResolved := playlistMsg.(types.DirectPlayResolvedMsg)
+	require.True(t, isResolved)
+	require.NoError(t, playlistResolved.Err)
+	require.Len(t, playlistResolved.Tracks, 1)
+	assert.Equal(t, "valid-pl-1", playlistResolved.Tracks[0].Track.VideoId)
+
+	albumClient := &stubMusicClient{
+		albumResp: &musicpb.GetAlbumTracksResponse{
+			Title: "Filtered Album",
+			Tracks: []*musicpb.Song{
+				{VideoId: "", Title: "Unavailable Track"},
+				{VideoId: "valid-al-1", Title: "Valid Album Track"},
+			},
+		},
+	}
+	albumMsg := resolveDirectPlayAlbum(
+		context.Background(),
+		albumClient,
+		2,
+		parseDirectPlayTarget("https://music.youtube.com/browse/MPREb_filtered"),
+	)
+	albumResolved, isAlbumResolved := albumMsg.(types.DirectPlayResolvedMsg)
+	require.True(t, isAlbumResolved)
+	require.NoError(t, albumResolved.Err)
+	require.Len(t, albumResolved.Tracks, 1)
+	assert.Equal(t, "valid-al-1", albumResolved.Tracks[0].Track.VideoId)
+
+	emptyAlbumClient := &stubMusicClient{
+		albumResp: &musicpb.GetAlbumTracksResponse{
+			Title: "All Unavailable",
+			Tracks: []*musicpb.Song{
+				{VideoId: "", Title: "Missing 1"},
+				{VideoId: " \t ", Title: "Missing 2"},
+			},
+		},
+	}
+	emptyAlbumMsg := resolveDirectPlayAlbum(
+		context.Background(),
+		emptyAlbumClient,
+		3,
+		parseDirectPlayTarget("https://music.youtube.com/browse/MPREb_empty"),
+	)
+	emptyAlbumResolved, isEmptyResolved := emptyAlbumMsg.(types.DirectPlayResolvedMsg)
+	require.True(t, isEmptyResolved)
+	require.EqualError(t, emptyAlbumResolved.Err, "album is empty or unavailable")
 }

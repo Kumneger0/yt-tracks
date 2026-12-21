@@ -836,6 +836,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleWatchPlaylistItemsMessage(msg types.WatchPlaylistItemsMsg) (tea.Model, tea.Cmd) {
+	if msg.PlaybackGen != 0 && msg.PlaybackGen != m.playbackGen {
+		return m, nil
+	}
 	if msg.Err != nil {
 		alertCmd := m.Alert.NewAlertCmd(bubbleup.ErrorKey, formatUserError(msg.Err))
 		return m, alertCmd
@@ -1606,6 +1609,7 @@ type lrclibQuery struct {
 
 func (m *Model) cancelNavigation() {
 	m.navigationGen++
+	m.IsSearchLoading = false
 	if m.navigationCancel != nil {
 		m.navigationCancel()
 		m.navigationCancel = nil
