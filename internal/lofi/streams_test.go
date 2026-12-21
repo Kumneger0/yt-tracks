@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	musicpb "github.com/kumneger0/yt-tracks/gen"
 	"github.com/kumneger0/yt-tracks/internal/config"
 	"github.com/kumneger0/yt-tracks/internal/types"
 )
@@ -122,6 +123,55 @@ func TestToPlaylistTrack(t *testing.T) {
 	}
 	if track.Track.Title != testBoxLofiName || len(track.Track.Artists) != 1 || track.Track.Artists[0].Name != testStudyBeats {
 		t.Fatalf("unexpected Track metadata: %+v", track.Track)
+	}
+}
+
+func TestMatchStreamExact(t *testing.T) {
+	t.Parallel()
+
+	streams := DefaultStreams()
+	idx, found := MatchStreamExact(streams, "")
+	if !found || idx != 0 {
+		t.Fatalf("empty MatchStreamExact = (%d, %v), want (0, true)", idx, found)
+	}
+
+	idx, found = MatchStreamExact(streams, strings.ToUpper(streams[1].ID))
+	if !found || idx != 1 {
+		t.Fatalf("exact ID MatchStreamExact = (%d, %v), want (1, true)", idx, found)
+	}
+
+	idx, found = MatchStreamExact(streams, streams[1].Name)
+	if !found || idx != 1 {
+		t.Fatalf("exact Name MatchStreamExact = (%d, %v), want (1, true)", idx, found)
+	}
+
+	if _, found := MatchStreamExact(streams, "lofi"); found {
+		t.Fatal("expected substring query 'lofi' not to match in MatchStreamExact")
+	}
+}
+
+func TestStationIDFromTrack(t *testing.T) {
+	t.Parallel()
+
+	stream := Stream{ID: testBoxLofiID, Name: testBoxLofiName, URL: "https://example.com/box"}
+	stationID, found := StationIDFromTrack(ToPlaylistTrack(stream))
+	if !found || stationID != testBoxLofiID {
+		t.Fatalf("StationIDFromTrack round-trip = (%q, %v), want (%q, true)", stationID, found, testBoxLofiID)
+	}
+
+	titleFallback := types.PlaylistTrackObject{
+		Track: &musicpb.Song{VideoId: VideoIDPrefix + "  ", Title: testBoxLofiName},
+	}
+	stationID, found = StationIDFromTrack(titleFallback)
+	if !found || stationID != testBoxLofiName {
+		t.Fatalf("StationIDFromTrack fallback = (%q, %v), want (%q, true)", stationID, found, testBoxLofiName)
+	}
+
+	normalTrack := types.PlaylistTrackObject{
+		Track: &musicpb.Song{VideoId: "dQw4w9WgXcQ", Title: "Normal Song"},
+	}
+	if _, found := StationIDFromTrack(normalTrack); found {
+		t.Fatal("expected normal YouTube track to return ok=false")
 	}
 }
 

@@ -101,6 +101,8 @@ Logs are written to your state directory by default (or to the directory set via
 - **macOS**: `~/Library/State/yt-tracks/logs/`
 - **Windows**: `%APPDATA%\yt-tracks\logs\`
 
+Session state (`session.json`) is also stored in your state directory (Linux `~/.local/state/yt-tracks/session.json`, macOS `~/Library/State/yt-tracks/session.json`, Windows `%APPDATA%\yt-tracks\session.json`). It persists volume, mute, shuffle, repeat mode, and the last played lofi station (used as the default station when running `yt-tracks lofi-stream` without arguments).
+
 The extracted standalone local backend runtime is cached in your user cache directory:
 - **Linux**: `~/.cache/yt-tracks/` (`$XDG_CACHE_HOME/yt-tracks/`)
 - **macOS**: `~/Library/Caches/yt-tracks/`
