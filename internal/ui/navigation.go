@@ -68,6 +68,10 @@ func (m *Model) pushNavHistory() {
 	if isFiltered {
 		filterQuery = sourceList.FilterValue()
 	}
+	navSearchQuery := m.searchResultQuery
+	if navSearchQuery == "" {
+		navSearchQuery = m.SearchQuery
+	}
 	entry := navEntry{
 		mainViewMode:     m.MainViewMode,
 		normalViewKind:   m.NormalViewKind,
@@ -80,8 +84,8 @@ func (m *Model) pushNavHistory() {
 		filterApplied:    isFiltered,
 		paginationInfo:   clonePaginationInfo(m.PaginationInfo),
 		homePageNotice:   m.HomePageNotice,
-		searchQuery:      m.SearchQuery,
-		searchFilter:     m.SearchFilter,
+		searchQuery:      navSearchQuery,
+		searchFilter:     m.searchResultFilter,
 	}
 	m.navHistory = append(m.navHistory, entry)
 	if len(m.navHistory) > maxNavHistory {
@@ -121,6 +125,7 @@ func (m *Model) restoreNavEntry(entry navEntry) {
 	case SearchResultMode:
 		m.SearchResult = rebuilt
 		m.SearchQuery = entry.searchQuery
+		m.searchResultQuery = entry.searchQuery
 		m.SearchFilter = entry.searchFilter
 		m.searchResultFilter = entry.searchFilter
 	default:
