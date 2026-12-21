@@ -625,9 +625,11 @@ func (m Model) handleSearchResultMessage(msg types.SearchResultMsg) (tea.Model, 
 			m.searchCache = make(map[searchCacheKey][]list.Item)
 		}
 		m.searchCache[searchCacheKey{query: msg.Query, filter: msg.Filter}] = slices.Clone(msg.Result.Items)
+		m.searchResultQuery = msg.Query
 	}
 	if msg.Query != "" || msg.Filter != "" {
 		m.searchResultFilter = msg.Filter
+		m.SearchFilter = msg.Filter
 	}
 	m.MainViewMode = SearchResultMode
 	model := m.getSearchResultModel(msg.Result)

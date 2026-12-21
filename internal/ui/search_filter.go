@@ -51,8 +51,6 @@ type searchTabSpan struct {
 	endX   int
 }
 
-const searchTabRowY = 3
-
 func searchFilterIndex(filter SearchFilter) int {
 	for idx, tab := range searchFilterTabs {
 		if tab.Filter == filter {
@@ -206,10 +204,14 @@ func renderSearchFilterHeader(model *Model, maxWidth int) string {
 }
 
 func hitTestSearchFilterTab(model *Model, mouseX, mouseY int) (SearchFilter, bool) {
-	if model.MainViewMode != SearchResultMode || mouseY != searchTabRowY {
+	if model.MainViewMode != SearchResultMode {
 		return SearchFilterAll, false
 	}
 	dims := CalculateLayoutDimensions(model)
+	tabRow := 1 + lipgloss.Height(renderSearchBar(model, dims.MainWidth))
+	if mouseY != tabRow {
+		return SearchFilterAll, false
+	}
 	// sideBarView occupies SidebarWidth+2 cols; mainView left border is at SidebarWidth+2.
 	mainInnerStartX := dims.SidebarWidth + 3
 	relX := mouseX - mainInnerStartX
@@ -287,8 +289,14 @@ func (m Model) executeSearch(rawQuery string, filter SearchFilter) (Model, tea.C
 	m.IsOnPagination = false
 	m.PaginationInfo = nil
 
+	wasSearchLoading := m.MainViewMode == SearchResultMode && m.IsSearchLoading
 	prevQuery := m.SearchQuery
+	prevResultQuery := m.searchResultQuery
 	prevResultFilter := m.searchResultFilter
+	effectiveResultQuery := prevResultQuery
+	if effectiveResultQuery == "" && !wasSearchLoading {
+		effectiveResultQuery = prevQuery
+	}
 	if query != prevQuery {
 		m.searchCache = nil
 	}
@@ -300,13 +308,15 @@ func (m Model) executeSearch(rawQuery string, filter SearchFilter) (Model, tea.C
 	// Fast-path 1: cached result for this query + filter.
 	if cached, ok := m.searchCache[searchCacheKey{query: query, filter: filter}]; ok {
 		m = m.getSearchResultModel(&types.SearchResponse{Items: slices.Clone(cached)})
+		m.searchResultQuery = query
 		m.searchResultFilter = filter
 		m.focusSearchResults()
 		return m, nil
 	}
 
 	// Fast-path 2: pre-populated SearchResult without cache (e.g., tests).
-	if query == prevQuery && filter == prevResultFilter && len(m.SearchResult.Items()) > 0 {
+	if query == effectiveResultQuery && filter == prevResultFilter && len(m.SearchResult.Items()) > 0 {
+		m.searchResultQuery = query
 		m.focusSearchResults()
 		return m, nil
 	}
@@ -315,6 +325,7 @@ func (m Model) executeSearch(rawQuery string, filter SearchFilter) (Model, tea.C
 	m.FocusedOn = MainView
 	updateDelegate(&m)
 	m.IsSearchLoading = true
+	m.pendingSearchFilter = filter
 	gen := m.navigationGen
 	ctx, cancel := context.WithCancel(context.Background())
 	m.navigationCancel = cancel
@@ -360,12 +371,19 @@ func (m Model) cycleSearchBarFilter() Model {
 
 func (m Model) selectSearchFilter(target SearchFilter) (Model, tea.Cmd) {
 	hasQuery := strings.TrimSpace(m.SearchQuery) != ""
-	if target == m.SearchFilter && (m.IsSearchLoading || target == m.searchResultFilter || !hasQuery) {
+	if !hasQuery {
+		m.SearchFilter = target
 		return m, nil
 	}
-	m.SearchFilter = target
-	if hasQuery {
+	if m.IsSearchLoading && m.MainViewMode == SearchResultMode {
+		if target == m.pendingSearchFilter {
+			m.SearchFilter = target
+			return m, nil
+		}
 		return m.executeSearch(m.SearchQuery, target)
 	}
-	return m, nil
+	if m.SearchFilter == m.searchResultFilter && m.searchResultFilter == target && (m.searchResultQuery == "" || m.searchResultQuery == m.SearchQuery) {
+		return m, nil
+	}
+	return m.executeSearch(m.SearchQuery, target)
 }

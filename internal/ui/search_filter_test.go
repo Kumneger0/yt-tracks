@@ -48,6 +48,10 @@ func findTabCoords(t *testing.T, renderedView, label string) (coordX, coordY int
 	t.Helper()
 	plain := ansi.Strip(renderedView)
 	for rowIdx, line := range strings.Split(plain, "\n") {
+		// Skip outer border (0) and search bar (1..2) so an active [Filter] chip isn't matched.
+		if rowIdx < 3 {
+			continue
+		}
 		if before, _, found := strings.Cut(line, label); found {
 			return len([]rune(before)), rowIdx
 		}
@@ -435,7 +439,6 @@ func TestSearchFilter_MouseClickActivatesTab(t *testing.T) {
 		{"Podcasts", SearchFilterPodcasts},
 	} {
 		coordX, coordY := findTabCoords(t, view, target.label)
-		assert.Equal(t, searchTabRowY, coordY, "expected tab row at y=%d", searchTabRowY)
 		updated, clickCmd := model.Update(tea.MouseMsg{
 			X:      coordX,
 			Y:      coordY,
@@ -447,6 +450,163 @@ func TestSearchFilter_MouseClickActivatesTab(t *testing.T) {
 		assert.Equal(t, string(target.filter), client.lastSearchFilter)
 		view = model.View()
 	}
+}
+
+func TestSearchFilter_NarrowWrappedSearchBarMouseClick(t *testing.T) {
+	client := &stubMusicClient{
+		searchResp: &musicpb.GetSearchResultsResponse{
+			Albums: []*musicpb.SearchResultAlbum{{BrowseId: testSearchAlbumID, Title: testSearchAlbum}},
+		},
+	}
+	model := makeSearchFilterTestModel(client)
+	model.Width = 70
+	model.UpdateListDimensions()
+	model.MainViewMode = SearchResultMode
+	model.FocusedOn = MainView
+	model.SearchQuery = testSearchQuery
+	model.Search.SetValue("")
+	model.Search.Blur()
+	model.SearchFilter = SearchFilterAll
+
+	view := model.View()
+	albumsX, albumsY := findTabCoords(t, view, "Albums")
+	assert.Greater(t, albumsY, 3, "expected wrapped placeholder to push tab row past y=3")
+
+	updated, clickCmd := model.Update(tea.MouseMsg{
+		X:      albumsX,
+		Y:      albumsY,
+		Action: tea.MouseActionPress,
+		Button: tea.MouseButtonLeft,
+	})
+	model = runSearchCmd(t, updated.(Model), clickCmd)
+	assert.Equal(t, SearchFilterAlbums, model.SearchFilter)
+	assert.Equal(t, "albums", client.lastSearchFilter)
+}
+
+func TestSearchFilter_NewQueryLoadingDoesNotReuseOldQueryItems(t *testing.T) {
+	client := &stubMusicClient{
+		searchResp: &musicpb.GetSearchResultsResponse{
+			Songs: []*musicpb.SearchResultSong{{VideoId: testSearchSongID, Title: testSearchTrackTitle}},
+		},
+	}
+	model := makeSearchFilterTestModel(client)
+	model.Search.SetValue(testSearchQuery)
+	model, cmd := model.handleSearchBarEnter()
+	model = runSearchCmd(t, model, cmd)
+	assert.Equal(t, 1, client.searchCalls)
+	assert.Equal(t, testSearchQuery, model.searchResultQuery)
+
+	// Submit new query B with Songs filter, leaving query A's items in SearchResult while loading.
+	model.Search.SetValue("justice")
+	model.SearchFilter = SearchFilterSongs
+	model, bSongsCmd := model.handleSearchBarEnter()
+	assert.True(t, model.IsSearchLoading)
+	assert.Equal(t, "justice", model.SearchQuery)
+	assert.Equal(t, testSearchQuery, model.searchResultQuery)
+
+	// Switching to All before B completes must NOT reuse A's All items.
+	model, bAllCmd := sendKey(model, "1")
+	require.NotNil(t, bAllCmd)
+	assert.Nil(t, bSongsCmd())
+	model = runSearchCmd(t, model, bAllCmd)
+	assert.Equal(t, 2, client.searchCalls)
+	assert.Equal(t, "justice", client.lastSearchQuery)
+	assert.Equal(t, "", client.lastSearchFilter)
+	assert.Equal(t, "justice", model.searchResultQuery)
+}
+
+func TestSearchFilter_NavHistorySavesCommittedFilterNotDraft(t *testing.T) {
+	client := &stubMusicClient{
+		searchResp: &musicpb.GetSearchResultsResponse{
+			Songs: []*musicpb.SearchResultSong{{VideoId: testSearchSongID, Title: testSearchTrackTitle}},
+		},
+	}
+	model := makeSearchFilterTestModel(client)
+	model.Search.SetValue(testSearchQuery)
+	model, cmd := model.handleSearchBarEnter()
+	model = runSearchCmd(t, model, cmd)
+	assert.Equal(t, SearchFilterAll, model.searchResultFilter)
+
+	// Create unsubmitted Songs draft in SearchBar and return focus to MainView via Tab twice.
+	model, _ = sendKey(model, "ctrl+k")
+	model, _ = sendKey(model, "ctrl+f")
+	assert.Equal(t, SearchFilterSongs, model.SearchFilter)
+	assert.Equal(t, SearchFilterAll, model.searchResultFilter)
+	model.FocusedOn = MainView
+
+	// Drill into album and navigate back: restored filter must be committed All, not draft Songs.
+	model, _ = model.navigateToDetailView(testSearchAlbum, func(_ context.Context) tea.Msg {
+		return types.UpdatePlaylistMsg{Playlist: []*types.PlaylistTrackObject{}}
+	})
+	model, _ = sendKey(model, "backspace")
+	assert.Equal(t, SearchFilterAll, model.SearchFilter)
+	assert.Equal(t, SearchFilterAll, model.searchResultFilter)
+	assert.Equal(t, testSearchQuery, model.searchResultQuery)
+
+	callsBefore := client.searchCalls
+	model, songsCmd := sendKey(model, "2")
+	model = runSearchCmd(t, model, songsCmd)
+	assert.Equal(t, callsBefore+1, client.searchCalls)
+	assert.Equal(t, "songs", client.lastSearchFilter)
+}
+
+func TestSearchFilter_ClickDraftedTabWhileOtherFilterLoads(t *testing.T) {
+	client := &stubMusicClient{
+		searchResp: &musicpb.GetSearchResultsResponse{
+			Songs: []*musicpb.SearchResultSong{{VideoId: testSearchSongID, Title: testSearchTrackTitle}},
+		},
+	}
+	model := makeSearchFilterTestModel(client)
+	model.Search.SetValue(testSearchQuery)
+	model, allCmd := model.handleSearchBarEnter()
+	assert.True(t, model.IsSearchLoading)
+	assert.Equal(t, SearchFilterAll, model.pendingSearchFilter)
+
+	// Focus SearchBar and draft Songs while All is still in flight.
+	model, _ = sendKey(model, "ctrl+k")
+	model, _ = sendKey(model, "ctrl+f")
+	assert.Equal(t, SearchFilterSongs, model.SearchFilter)
+	assert.Equal(t, SearchFilterAll, model.pendingSearchFilter)
+
+	// Clicking Songs must cancel the pending All RPC and start a Songs RPC.
+	songsX, songsY := findTabCoords(t, model.View(), "Songs")
+	updated, songsCmd := model.Update(tea.MouseMsg{
+		X:      songsX,
+		Y:      songsY,
+		Action: tea.MouseActionPress,
+		Button: tea.MouseButtonLeft,
+	})
+	model = updated.(Model)
+	require.NotNil(t, songsCmd)
+	assert.Nil(t, allCmd())
+	assert.Equal(t, SearchFilterSongs, model.pendingSearchFilter)
+	model = runSearchCmd(t, model, songsCmd)
+	assert.Equal(t, 1, client.searchCalls)
+	assert.Equal(t, "songs", client.lastSearchFilter)
+	assert.Equal(t, SearchFilterSongs, model.SearchFilter)
+}
+
+func TestSearchFilter_CompletionSyncsActiveTabFromAcceptedResponse(t *testing.T) {
+	client := &stubMusicClient{
+		searchResp: &musicpb.GetSearchResultsResponse{
+			Songs: []*musicpb.SearchResultSong{{VideoId: testSearchSongID, Title: testSearchTrackTitle}},
+		},
+	}
+	model := makeSearchFilterTestModel(client)
+	model.Search.SetValue(testSearchQuery)
+	model, allCmd := model.handleSearchBarEnter()
+	assert.True(t, model.IsSearchLoading)
+
+	// Draft Songs in SearchBar while All is still loading (same navigationGen).
+	model, _ = sendKey(model, "ctrl+k")
+	model, _ = sendKey(model, "ctrl+f")
+	assert.Equal(t, SearchFilterSongs, model.SearchFilter)
+
+	// Accepted All response returns focus to MainView and syncs SearchFilter back to All.
+	model = runSearchCmd(t, model, allCmd)
+	assert.Equal(t, MainView, model.FocusedOn)
+	assert.Equal(t, SearchFilterAll, model.SearchFilter)
+	assert.Equal(t, SearchFilterAll, model.searchResultFilter)
 }
 
 func TestSearchFilter_NarrowHeaderStaysSingleLineAndShowsActiveTab(t *testing.T) {

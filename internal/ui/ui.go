@@ -166,8 +166,10 @@ type Model struct {
 	YtMusicClient            genconnect.MusicServiceClient
 	DBusConn                 *Instance
 	SearchQuery              string
+	searchResultQuery        string
 	SearchFilter             SearchFilter
 	searchResultFilter       SearchFilter
+	pendingSearchFilter      SearchFilter
 	searchCache              map[searchCacheKey][]list.Item
 	IsSearchLoading          bool
 	SearchResult             list.Model
