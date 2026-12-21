@@ -24,6 +24,7 @@ Install both using your OS package manager:
 | Command | Purpose |
 | --- | --- |
 | `yt-tracks` | Launch the interactive terminal user interface. |
+| `yt-tracks play "<query or YouTube URL>"` | Launch and immediately play the top matching track, YouTube/YouTube Music video, playlist, or album URL. |
 | `yt-tracks setup` | Extract and verify the embedded local backend runtime in advance (also available via `--setup`). |
 | `yt-tracks extract-cookies` | Automatically extract YouTube Music cookies from supported browsers (`chrome`, `firefox`, `safari`), verify via API, and store locally. |
 | `yt-tracks version` | Print application version. |

@@ -765,7 +765,8 @@ func isPlaylistMessage(msg tea.Msg) bool {
 	case types.WatchPlaylistItemsMsg, types.CreatePlaylistMsg, types.CreatePlaylistResponseMsg,
 		types.AddToPlaylistMsg, types.AddToPlaylistResponseMsg, types.RemoveFromPlaylistMsg,
 		types.RemoveFromPlaylistResponseMsg, types.UpdatePlaylistMsg, types.RelatedSongsMsg,
-		types.LyricsMsg, types.StartLofiStreamMsg, types.LoadLofiDirectoryMsg, types.LofiDirectoryLoadedMsg:
+		types.LyricsMsg, types.StartLofiStreamMsg, types.StartDirectPlayMsg,
+		types.DirectPlayResolvedMsg, types.LoadLofiDirectoryMsg, types.LofiDirectoryLoadedMsg:
 		return true
 	default:
 		return false
@@ -873,6 +874,10 @@ func (m Model) handlePlaylistMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case types.StartLofiStreamMsg:
 		return m.startLofiStream(msg.StationQuery)
+	case types.StartDirectPlayMsg:
+		return m.handleStartDirectPlay(msg.Target)
+	case types.DirectPlayResolvedMsg:
+		return m.handleDirectPlayResolved(msg)
 	case types.LoadLofiDirectoryMsg:
 		return m.startLofiDirectoryFetch()
 	case types.LofiDirectoryLoadedMsg:
@@ -3096,35 +3101,11 @@ func (m Model) handleSongItemEnter(selectedItem types.SongItem) (Model, tea.Cmd)
 }
 
 func (m Model) handleSearchResultSongItemEnter(selectedItem types.SearchResultSongItem) (Model, tea.Cmd) {
-	song := &musicpb.Song{
-		VideoId:         selectedItem.VideoId,
-		Title:           selectedItem.Title,
-		Artists:         selectedItem.Artists,
-		Album:           selectedItem.Album,
-		AlbumId:         selectedItem.AlbumId,
-		DurationSeconds: selectedItem.DurationSeconds,
-		Liked:           selectedItem.Liked,
-		Thumbnails:      selectedItem.Thumbnails,
-		IsExplicit:      selectedItem.IsExplicit,
-		Url:             selectedItem.Url,
+	song := searchResultSongToProto(selectedItem.SearchResultSong)
+	if song == nil {
+		return m, nil
 	}
-	playlistTrack := types.PlaylistTrackObject{Track: song}
-
-	watchPlaylistCmd := func() tea.Msg {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		watchPlaylistItems, err := m.YtMusicClient.GetWatchPlaylistItems(ctx, &musicpb.GetWatchPlaylistItemsRequest{
-			VideoId: selectedItem.VideoId,
-			Limit:   100,
-		})
-		return types.WatchPlaylistItemsMsg{
-			SourceID:           selectedItem.VideoId,
-			WatchPlaylistItems: watchPlaylistItems,
-			Err:                err,
-		}
-	}
-	m, cmd := m.playStandaloneTrack(playlistTrack)
-	return m, tea.Batch(cmd, watchPlaylistCmd)
+	return m.playStandaloneWithWatch(types.PlaylistTrackObject{Track: song})
 }
 
 func (m Model) handleRelatedContentItemEnter(selectedItem types.SongRelatedContentItem) (Model, tea.Cmd) {
@@ -3184,7 +3165,11 @@ func (m Model) handleRelatedContentItemEnter(selectedItem types.SongRelatedConte
 }
 
 func (m Model) handleSearchBarEnter() (Model, tea.Cmd) {
-	return m.executeSearch(m.Search.Value(), m.SearchFilter)
+	raw := m.Search.Value()
+	if parseDirectPlayTarget(raw).Kind != directPlayQuery {
+		return m.handleStartDirectPlay(raw)
+	}
+	return m.executeSearch(raw, m.SearchFilter)
 }
 
 func (m Model) fetchArtistTracks(ctx context.Context, artistID string) tea.Msg {

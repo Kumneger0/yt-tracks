@@ -186,6 +186,7 @@ type Model struct {
 	NormalViewKind           NormalViewKind
 	StartInLofiMode          bool
 	InitialLofiStation       string
+	InitialPlayTarget        string
 	CustomLofiStreams        []lofi.Stream
 	LofiDirectoryStreams     []types.LofiStreamItem
 	LofiDirectoryLoaded      bool
@@ -238,6 +239,16 @@ func (m Model) Init() tea.Cmd {
 			return types.StartLofiStreamMsg{StationQuery: stationQuery}
 		}
 		return tea.Batch(m.Alert.Init(), startLofiCmd, tea.SetWindowTitle("yt-tracks"))
+	}
+
+	if playTarget := strings.TrimSpace(m.InitialPlayTarget); playTarget != "" {
+		startPlayCmd := func() tea.Msg {
+			return types.StartDirectPlayMsg{Target: playTarget}
+		}
+		loadLofiCmd := func() tea.Msg {
+			return types.LoadLofiDirectoryMsg{}
+		}
+		return tea.Batch(m.Alert.Init(), startPlayCmd, loadLofiCmd, tea.SetWindowTitle("yt-tracks"))
 	}
 
 	loadHomeCmd := func() tea.Msg {
