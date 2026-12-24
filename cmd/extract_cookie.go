@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -48,8 +49,49 @@ type browserCookieBatch struct {
 }
 
 type browserBatchKey struct {
-	browser string
-	profile string
+	browser    string
+	profileKey string
+}
+
+func profileIdentity(store kooky.CookieStore) string {
+	filePath := strings.TrimSpace(store.FilePath())
+	if filePath == "" {
+		return store.Profile()
+	}
+	profileDir := filepath.Clean(filepath.Dir(filePath))
+	baseDir := filepath.Base(profileDir)
+	if strings.EqualFold(baseDir, "Network") || strings.EqualFold(baseDir, "sessionstore-backups") {
+		profileDir = filepath.Dir(profileDir)
+	}
+	return profileDir
+}
+
+func isAllNotExist(err error) bool {
+	if err == nil {
+		return false
+	}
+	var joinedErr interface{ Unwrap() []error }
+	if errors.As(err, &joinedErr) {
+		subErrs := joinedErr.Unwrap()
+		if len(subErrs) == 0 {
+			return false
+		}
+		for _, subErr := range subErrs {
+			if !isAllNotExist(subErr) {
+				return false
+			}
+		}
+		return true
+	}
+	return errors.Is(err, os.ErrNotExist)
+}
+
+func logStoreReadError(browser, profile string, err error) {
+	if isAllNotExist(err) {
+		slog.Debug("skipping missing browser cookie store", "browser", browser, "profile", profile, "err", err)
+		return
+	}
+	slog.Warn("failed to read cookies from browser store", "browser", browser, "profile", profile, "err", err)
 }
 
 type targetBrowserInfo struct {
@@ -90,8 +132,8 @@ func collectBrowserCookieBatches(stores []kooky.CookieStore, targetBrowsers []st
 		info, ok := targetMap[strings.ToLower(store.Browser())]
 		if ok {
 			key := browserBatchKey{
-				browser: info.canonical,
-				profile: store.Profile(),
+				browser:    info.canonical,
+				profileKey: profileIdentity(store),
 			}
 			batch, exists := grouped[key]
 			if !exists {
@@ -101,13 +143,19 @@ func collectBrowserCookieBatches(stores []kooky.CookieStore, targetBrowsers []st
 				}
 				grouped[key] = batch
 				orderedKeys = append(orderedKeys, key)
+			} else if batch.profile == "" && store.Profile() != "" {
+				batch.profile = store.Profile()
 			}
 			if store.IsDefaultProfile() {
 				batch.isDefaultProfile = true
 			}
 			seq := store.TraverseCookies(kooky.Valid, kooky.DomainHasSuffix(youtubeCookieDomain))
 			for cookieItem, err := range seq {
-				if err == nil && cookieItem != nil {
+				if err != nil {
+					logStoreReadError(info.canonical, store.Profile(), err)
+					continue
+				}
+				if cookieItem != nil {
 					batch.cookies = append(batch.cookies, cookieItem)
 				}
 			}
