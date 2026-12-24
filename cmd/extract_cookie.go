@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha1"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,25 +25,176 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var supportedBrowsers = []string{"chrome", "firefox", "safari"}
+var supportedBrowsers = []string{
+	"chrome",
+	"brave",
+	"chromium",
+	"edge",
+	"firefox",
+	"safari",
+	"opera",
+}
 
-const youtubeOrigin = "https://music.youtube.com"
+const (
+	youtubeOrigin       = "https://music.youtube.com"
+	youtubeCookieDomain = ".youtube.com"
+)
 
-func extractFromBrowserStore(ctx context.Context, targetBrowser string) []*kooky.Cookie {
-	stores := kooky.FindAllCookieStores(ctx)
-	var cookies []*kooky.Cookie
+type browserCookieBatch struct {
+	browser          string
+	profile          string
+	isDefaultProfile bool
+	cookies          []*kooky.Cookie
+}
+
+type browserBatchKey struct {
+	browser string
+	profile string
+}
+
+type targetBrowserInfo struct {
+	canonical string
+	priority  int
+}
+
+type loginVerifier interface {
+	Login(context.Context, *musicpb.LoginRequest) (*musicpb.LoginResponse, error)
+}
+
+func resolveTargetBrowsers(selectedBrowser string) ([]string, error) {
+	trimmed := strings.TrimSpace(selectedBrowser)
+	if trimmed == "" {
+		return slices.Clone(supportedBrowsers), nil
+	}
+	for _, browser := range supportedBrowsers {
+		if strings.EqualFold(browser, trimmed) {
+			return []string{browser}, nil
+		}
+	}
+	return nil, fmt.Errorf("unsupported browser %q; supported browsers: %s", selectedBrowser, strings.Join(supportedBrowsers, ", "))
+}
+
+func collectBrowserCookieBatches(stores []kooky.CookieStore, targetBrowsers []string) []browserCookieBatch {
+	targetMap := make(map[string]targetBrowserInfo, len(targetBrowsers))
+	for index, browser := range targetBrowsers {
+		targetMap[strings.ToLower(browser)] = targetBrowserInfo{
+			canonical: browser,
+			priority:  index,
+		}
+	}
+
+	grouped := make(map[browserBatchKey]*browserCookieBatch)
+	var orderedKeys []browserBatchKey
+
 	for _, store := range stores {
-		if strings.Contains(strings.ToLower(store.Browser()), strings.ToLower(targetBrowser)) {
-			seq := store.TraverseCookies(kooky.Valid, kooky.DomainHasSuffix(`.youtube.com`))
-			for c, err := range seq {
-				if err == nil && c != nil {
-					cookies = append(cookies, c)
+		info, ok := targetMap[strings.ToLower(store.Browser())]
+		if ok {
+			key := browserBatchKey{
+				browser: info.canonical,
+				profile: store.Profile(),
+			}
+			batch, exists := grouped[key]
+			if !exists {
+				batch = &browserCookieBatch{
+					browser: info.canonical,
+					profile: store.Profile(),
+				}
+				grouped[key] = batch
+				orderedKeys = append(orderedKeys, key)
+			}
+			if store.IsDefaultProfile() {
+				batch.isDefaultProfile = true
+			}
+			seq := store.TraverseCookies(kooky.Valid, kooky.DomainHasSuffix(youtubeCookieDomain))
+			for cookieItem, err := range seq {
+				if err == nil && cookieItem != nil {
+					batch.cookies = append(batch.cookies, cookieItem)
 				}
 			}
 		}
 		_ = store.Close()
 	}
-	return cookies
+
+	batches := make([]browserCookieBatch, 0, len(orderedKeys))
+	for _, key := range orderedKeys {
+		batch := grouped[key]
+		if len(batch.cookies) > 0 {
+			batches = append(batches, *batch)
+		}
+	}
+
+	slices.SortStableFunc(batches, func(left, right browserCookieBatch) int {
+		leftPriority := targetMap[strings.ToLower(left.browser)].priority
+		rightPriority := targetMap[strings.ToLower(right.browser)].priority
+		if priorityCmp := cmp.Compare(leftPriority, rightPriority); priorityCmp != 0 {
+			return priorityCmp
+		}
+		if left.isDefaultProfile == right.isDefaultProfile {
+			return 0
+		}
+		if left.isDefaultProfile {
+			return -1
+		}
+		return 1
+	})
+
+	return batches
+}
+
+func formatBatchLabel(batch browserCookieBatch) string {
+	if batch.profile == "" {
+		return batch.browser
+	}
+	return fmt.Sprintf("%s (%s)", batch.browser, batch.profile)
+}
+
+func authenticateFromBatches(
+	ctx context.Context,
+	client loginVerifier,
+	batches []browserCookieBatch,
+	targetBrowsers []string,
+) (browserCookieBatch, string, *musicpb.LoginResponse, error) {
+	if len(batches) == 0 {
+		return browserCookieBatch{}, "", nil, fmt.Errorf(
+			"could not authenticate with any supported browser (%s): no YouTube cookies found",
+			strings.Join(targetBrowsers, ", "),
+		)
+	}
+
+	var failures []string
+	for _, batch := range batches {
+		label := formatBatchLabel(batch)
+		authJSON, err := buildAuthJSON(batch.cookies)
+		if err != nil {
+			slog.Debug("skipping browser cookie batch", "browser", batch.browser, "profile", batch.profile, "err", err)
+			failures = append(failures, fmt.Sprintf("%s: %v", label, err))
+			continue
+		}
+
+		rpcCtx, rpcCancel := context.WithCancel(ctx)
+		resp, err := client.Login(rpcCtx, &musicpb.LoginRequest{AuthJson: authJSON})
+		rpcCancel()
+		if ctx.Err() != nil {
+			return browserCookieBatch{}, "", nil, ctx.Err()
+		}
+		if err != nil {
+			slog.Debug("login request failed for browser cookie batch", "browser", batch.browser, "profile", batch.profile, "err", err)
+			failures = append(failures, fmt.Sprintf("%s: login request failed", label))
+			continue
+		}
+		if !resp.Authenticated {
+			slog.Debug("browser cookie batch not authenticated", "browser", batch.browser, "profile", batch.profile, "err", resp.Error)
+			failures = append(failures, fmt.Sprintf("%s: session not authenticated", label))
+			continue
+		}
+		return batch, authJSON, resp, nil
+	}
+
+	return browserCookieBatch{}, "", nil, fmt.Errorf(
+		"could not authenticate with any supported browser (%s); tried: %s",
+		strings.Join(targetBrowsers, ", "),
+		strings.Join(failures, "; "),
+	)
 }
 
 func buildAuthJSON(cookies []*kooky.Cookie) (string, error) {
@@ -96,11 +249,18 @@ func saveAuthJSON(authJSON string) (string, error) {
 }
 
 func newExtractCookieCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "extract-cookies",
+	var selectedBrowser string
+	cmd := &cobra.Command{
+		Use:          "extract-cookies",
 		Short:        "Extract YouTube Music cookies and verify",
-		Long:         `Extract YouTube Music authentication cookies from supported browsers, verify via API, and store locally.`,
+		Long:         fmt.Sprintf("Extract YouTube Music authentication cookies from supported browsers (%s), verify via API, and store locally.", strings.Join(supportedBrowsers, ", ")),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			targetBrowsers, err := resolveTargetBrowsers(selectedBrowser)
+			if err != nil {
+				return err
+			}
+
 			ctx := cmd.Context()
 			if ctx == nil {
 				ctx = context.Background()
@@ -112,45 +272,30 @@ func newExtractCookieCmd() *cobra.Command {
 			}
 			defer appBackend.Stop()
 
-			var isAuthenticated bool
-			for _, browser := range supportedBrowsers {
-				cookies := extractFromBrowserStore(ctx, browser)
-				if len(cookies) == 0 {
-					continue
-				}
+			stores := kooky.FindAllCookieStores(ctx)
+			batches := collectBrowserCookieBatches(stores, targetBrowsers)
 
-				jsonStr, err := buildAuthJSON(cookies)
-				if err != nil {
-					continue
-				}
+			client := ytMusicClient.GetYtMusicClient(appBackend.URL())
+			matchedBatch, authJSON, resp, err := authenticateFromBatches(ctx, client, batches, targetBrowsers)
+			if err != nil {
+				return err
+			}
 
-				client := ytMusicClient.GetYtMusicClient(appBackend.URL())
-				rpcCtx, rpcCancel := context.WithCancel(ctx)
-				resp, err := client.Login(rpcCtx, &musicpb.LoginRequest{AuthJson: jsonStr})
-				rpcCancel()
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				if err != nil || !resp.Authenticated {
-					continue
-				}
-				path, err := saveAuthJSON(jsonStr)
-				if err != nil {
-					return fmt.Errorf("failed to save credentials: %w", err)
-				}
-				fmt.Printf("Authenticated as: %s (%s)\n", resp.UserName, browser)
-				fmt.Printf("Saved credentials to: %s\n", path)
-				isAuthenticated = resp.Authenticated
-				break
+			path, err := saveAuthJSON(authJSON)
+			if err != nil {
+				return fmt.Errorf("failed to save credentials: %w", err)
 			}
-			if !isAuthenticated {
-				return fmt.Errorf("could not authenticate with any supported browser")
+			label := formatBatchLabel(matchedBatch)
+			if resp.UserName != "" {
+				fmt.Printf("Authenticated as: %s (%s)\n", resp.UserName, label)
+			} else {
+				fmt.Printf("Authenticated (%s)\n", label)
 			}
-			if isAuthenticated {
-				fmt.Println("Verification completed successfully.")
-			}
+			fmt.Printf("Saved credentials to: %s\n", path)
+			fmt.Println("Verification completed successfully.")
 			return nil
 		},
 	}
+	cmd.Flags().StringVarP(&selectedBrowser, "browser", "b", "", fmt.Sprintf("Browser to extract cookies from (%s)", strings.Join(supportedBrowsers, ", ")))
 	return cmd
 }

@@ -41,7 +41,7 @@ Quick start:
 
 ```bash
 yt-tracks setup            # optional: extract & verify the local backend runtime in advance
-yt-tracks extract-cookies  # extract YouTube Music cookies from chrome, firefox, or safari
+yt-tracks extract-cookies  # extract YouTube Music cookies from chrome, brave, chromium, edge, firefox, safari, or opera
 yt-tracks                  # launch TUI
 ```
 
