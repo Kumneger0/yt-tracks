@@ -18,12 +18,13 @@ import (
 )
 
 const (
-	testBrowserChrome = "chrome"
-	testBrowserBrave  = "brave"
-	testBrowserOpera  = "opera"
-	testProfileDef    = "Default"
-	testProfileWork   = "Work"
-	testProfileMain   = "main"
+	testBrowserChrome  = "chrome"
+	testBrowserBrave   = "brave"
+	testBrowserOpera   = "opera"
+	testBrowserFirefox = "firefox"
+	testProfileDef     = "Default"
+	testProfileWork    = "Work"
+	testProfileMain    = "main"
 )
 
 type yieldedCookie struct {
@@ -320,6 +321,58 @@ func TestCollectBrowserCookieBatches(t *testing.T) {
 		}
 	})
 
+	t.Run("splits firefox container cookies and merges session cookies per container", func(t *testing.T) {
+		t.Parallel()
+
+		firefoxDir := filepath.Join("mozilla", "firefox", "abc.main")
+		personalCookie := validYTCookie("SAPISID", "personal-sid")
+		personalCookie.Container = "Personal"
+		workCookie := validYTCookie("SID", "work-sid")
+		workCookie.Container = testProfileWork
+		workSessionCookie := validYTCookie("SAPISID", "work-sapisid")
+		workSessionCookie.Container = testProfileWork
+		defaultCookie := validYTCookie("SAPISID", "default-sid")
+
+		stores := []kooky.CookieStore{
+			&fakeCookieStore{
+				browser:  testBrowserFirefox,
+				profile:  testProfileMain,
+				filePath: filepath.Join(firefoxDir, "cookies.sqlite"),
+				items: []yieldedCookie{
+					{cookie: personalCookie},
+					{cookie: workCookie},
+					{cookie: defaultCookie},
+				},
+			},
+			&fakeCookieStore{
+				browser:  testBrowserFirefox,
+				profile:  testProfileMain,
+				filePath: filepath.Join(firefoxDir, "sessionstore-backups", "recovery.jsonlz4"),
+				items: []yieldedCookie{
+					{cookie: workSessionCookie},
+				},
+			},
+		}
+
+		batches := collectBrowserCookieBatches(stores, []string{testBrowserFirefox})
+		wantLabels := []string{
+			"firefox (main)",
+			"firefox (main / Personal)",
+			"firefox (main / Work)",
+		}
+		if len(batches) != len(wantLabels) {
+			t.Fatalf("got %d batches, want %d", len(batches), len(wantLabels))
+		}
+		for idx, want := range wantLabels {
+			if got := formatBatchLabel(batches[idx]); got != want {
+				t.Fatalf("batch[%d] label = %q, want %q", idx, got, want)
+			}
+		}
+		if len(batches[2].cookies) != 2 || batches[2].cookies[0].Value != "work-sid" || batches[2].cookies[1].Value != "work-sapisid" {
+			t.Fatalf("expected Work container to merge persistent and session cookies, got %v", batches[2].cookies)
+		}
+	})
+
 	t.Run("keeps distinct profile directories with matching display name separate and merges Network/Cookies", func(t *testing.T) {
 		t.Parallel()
 
@@ -368,41 +421,74 @@ func TestProfileIdentity(t *testing.T) {
 
 	chromeDir := filepath.Join("config", "google-chrome", testProfileDef)
 	firefoxDir := filepath.Join("mozilla", "firefox", "abc.default")
+	customNetworkDir := filepath.Join("profiles", "Network")
+	customBackupDir := filepath.Join("profiles", "sessionstore-backups")
 
 	cases := []struct {
-		name  string
-		store *fakeCookieStore
-		want  string
+		name    string
+		browser string
+		store   *fakeCookieStore
+		want    string
 	}{
 		{
-			name:  "chrome Cookies",
-			store: &fakeCookieStore{profile: testProfileWork, filePath: filepath.Join(chromeDir, "Cookies")},
-			want:  chromeDir,
+			name:    "chrome Cookies",
+			browser: testBrowserChrome,
+			store:   &fakeCookieStore{profile: testProfileWork, filePath: filepath.Join(chromeDir, "Cookies")},
+			want:    chromeDir,
 		},
 		{
-			name:  "chrome Network/Cookies normalizes to profile dir",
-			store: &fakeCookieStore{profile: testProfileWork, filePath: filepath.Join(chromeDir, "Network", "Cookies")},
-			want:  chromeDir,
+			name:    "chrome Network/Cookies normalizes to profile dir",
+			browser: testBrowserChrome,
+			store:   &fakeCookieStore{profile: testProfileWork, filePath: filepath.Join(chromeDir, "Network", "Cookies")},
+			want:    chromeDir,
 		},
 		{
-			name:  "firefox cookies.sqlite",
-			store: &fakeCookieStore{profile: testProfileMain, filePath: filepath.Join(firefoxDir, "cookies.sqlite")},
-			want:  firefoxDir,
+			name:    "chrome custom profile named sessionstore-backups is preserved",
+			browser: testBrowserChrome,
+			store:   &fakeCookieStore{profile: "backups", filePath: filepath.Join(customBackupDir, "Cookies")},
+			want:    customBackupDir,
 		},
 		{
-			name:  "firefox sessionstore.jsonlz4",
-			store: &fakeCookieStore{profile: testProfileMain, filePath: filepath.Join(firefoxDir, "sessionstore.jsonlz4")},
-			want:  firefoxDir,
+			name:    "firefox cookies.sqlite",
+			browser: testBrowserFirefox,
+			store:   &fakeCookieStore{profile: testProfileMain, filePath: filepath.Join(firefoxDir, "cookies.sqlite")},
+			want:    firefoxDir,
 		},
 		{
-			name:  "firefox sessionstore-backups recovery normalizes to profile dir",
-			store: &fakeCookieStore{profile: testProfileMain, filePath: filepath.Join(firefoxDir, "sessionstore-backups", "recovery.jsonlz4")},
-			want:  firefoxDir,
+			name:    "firefox sessionstore.jsonlz4",
+			browser: testBrowserFirefox,
+			store:   &fakeCookieStore{profile: testProfileMain, filePath: filepath.Join(firefoxDir, "sessionstore.jsonlz4")},
+			want:    firefoxDir,
 		},
 		{
-			name:  "empty file path falls back to profile display name",
-			store: &fakeCookieStore{profile: testProfileWork, filePath: "   "},
-			want:  testProfileWork,
+			name:    "firefox sessionstore-backups recovery.jsonlz4 normalizes to profile dir",
+			browser: testBrowserFirefox,
+			store:   &fakeCookieStore{profile: testProfileMain, filePath: filepath.Join(firefoxDir, "sessionstore-backups", "recovery.jsonlz4")},
+			want:    firefoxDir,
+		},
+		{
+			name:    "firefox sessionstore-backups recovery.baklz4 normalizes to profile dir",
+			browser: testBrowserFirefox,
+			store:   &fakeCookieStore{profile: testProfileMain, filePath: filepath.Join(firefoxDir, "sessionstore-backups", "recovery.baklz4")},
+			want:    firefoxDir,
+		},
+		{
+			name:    "firefox custom profile named Network is preserved",
+			browser: testBrowserFirefox,
+			store:   &fakeCookieStore{profile: "net", filePath: filepath.Join(customNetworkDir, "cookies.sqlite")},
+			want:    customNetworkDir,
+		},
+		{
+			name:    "firefox custom profile named sessionstore-backups is preserved",
+			browser: testBrowserFirefox,
+			store:   &fakeCookieStore{profile: "backups", filePath: filepath.Join(customBackupDir, "cookies.sqlite")},
+			want:    customBackupDir,
+		},
+		{
+			name:    "empty file path falls back to profile display name",
+			browser: testBrowserChrome,
+			store:   &fakeCookieStore{profile: testProfileWork, filePath: "   "},
+			want:    testProfileWork,
 		},
 	}
 
@@ -410,8 +496,8 @@ func TestProfileIdentity(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := profileIdentity(testCase.store); got != testCase.want {
-				t.Fatalf("profileIdentity() = %q, want %q", got, testCase.want)
+			if got := profileIdentity(testCase.browser, testCase.store); got != testCase.want {
+				t.Fatalf("profileIdentity(%q) = %q, want %q", testCase.browser, got, testCase.want)
 			}
 		})
 	}

@@ -31,12 +31,13 @@ var supportedBrowsers = []string{
 	"brave",
 	"chromium",
 	"edge",
-	"firefox",
+	browserFirefox,
 	"safari",
 	"opera",
 }
 
 const (
+	browserFirefox      = "firefox"
 	youtubeOrigin       = "https://music.youtube.com"
 	youtubeCookieDomain = ".youtube.com"
 )
@@ -44,6 +45,7 @@ const (
 type browserCookieBatch struct {
 	browser          string
 	profile          string
+	container        string
 	isDefaultProfile bool
 	cookies          []*kooky.Cookie
 }
@@ -51,17 +53,28 @@ type browserCookieBatch struct {
 type browserBatchKey struct {
 	browser    string
 	profileKey string
+	container  string
 }
 
-func profileIdentity(store kooky.CookieStore) string {
+func profileIdentity(browser string, store kooky.CookieStore) string {
 	filePath := strings.TrimSpace(store.FilePath())
 	if filePath == "" {
 		return store.Profile()
 	}
-	profileDir := filepath.Clean(filepath.Dir(filePath))
+	cleanPath := filepath.Clean(filePath)
+	fileName := filepath.Base(cleanPath)
+	profileDir := filepath.Dir(cleanPath)
 	baseDir := filepath.Base(profileDir)
-	if strings.EqualFold(baseDir, "Network") || strings.EqualFold(baseDir, "sessionstore-backups") {
-		profileDir = filepath.Dir(profileDir)
+	if strings.EqualFold(browser, browserFirefox) {
+		lowerFile := strings.ToLower(fileName)
+		if strings.EqualFold(baseDir, "sessionstore-backups") &&
+			(strings.HasSuffix(lowerFile, ".jsonlz4") || strings.HasSuffix(lowerFile, ".baklz4")) {
+			return filepath.Dir(profileDir)
+		}
+		return profileDir
+	}
+	if strings.EqualFold(baseDir, "Network") && strings.EqualFold(fileName, "Cookies") {
+		return filepath.Dir(profileDir)
 	}
 	return profileDir
 }
@@ -87,11 +100,12 @@ func isAllNotExist(err error) bool {
 }
 
 func logStoreReadError(browser, profile string, err error) {
+	errType := fmt.Sprintf("%T", err)
 	if isAllNotExist(err) {
-		slog.Debug("skipping missing browser cookie store", "browser", browser, "profile", profile, "err", err)
+		slog.Debug("skipping missing browser cookie store", "browser", browser, "profile", profile, "err_type", errType)
 		return
 	}
-	slog.Warn("failed to read cookies from browser store", "browser", browser, "profile", profile, "err", err)
+	slog.Warn("failed to read cookies from browser store", "browser", browser, "profile", profile, "err_type", errType)
 }
 
 type targetBrowserInfo struct {
@@ -116,6 +130,48 @@ func resolveTargetBrowsers(selectedBrowser string) ([]string, error) {
 	return nil, fmt.Errorf("unsupported browser %q; supported browsers: %s", selectedBrowser, strings.Join(supportedBrowsers, ", "))
 }
 
+func addStoreCookiesToGroups(
+	browser string,
+	store kooky.CookieStore,
+	grouped map[browserBatchKey]*browserCookieBatch,
+	orderedKeys *[]browserBatchKey,
+) {
+	profileKey := profileIdentity(browser, store)
+	profileName := store.Profile()
+	isDefault := store.IsDefaultProfile()
+	seq := store.TraverseCookies(kooky.Valid, kooky.DomainHasSuffix(youtubeCookieDomain))
+	for cookieItem, err := range seq {
+		if err != nil {
+			logStoreReadError(browser, profileName, err)
+			continue
+		}
+		if cookieItem == nil {
+			continue
+		}
+		key := browserBatchKey{
+			browser:    browser,
+			profileKey: profileKey,
+			container:  cookieItem.Container,
+		}
+		batch, exists := grouped[key]
+		if !exists {
+			batch = &browserCookieBatch{
+				browser:   browser,
+				profile:   profileName,
+				container: cookieItem.Container,
+			}
+			grouped[key] = batch
+			*orderedKeys = append(*orderedKeys, key)
+		} else if batch.profile == "" && profileName != "" {
+			batch.profile = profileName
+		}
+		if isDefault {
+			batch.isDefaultProfile = true
+		}
+		batch.cookies = append(batch.cookies, cookieItem)
+	}
+}
+
 func collectBrowserCookieBatches(stores []kooky.CookieStore, targetBrowsers []string) []browserCookieBatch {
 	targetMap := make(map[string]targetBrowserInfo, len(targetBrowsers))
 	for index, browser := range targetBrowsers {
@@ -129,36 +185,8 @@ func collectBrowserCookieBatches(stores []kooky.CookieStore, targetBrowsers []st
 	var orderedKeys []browserBatchKey
 
 	for _, store := range stores {
-		info, ok := targetMap[strings.ToLower(store.Browser())]
-		if ok {
-			key := browserBatchKey{
-				browser:    info.canonical,
-				profileKey: profileIdentity(store),
-			}
-			batch, exists := grouped[key]
-			if !exists {
-				batch = &browserCookieBatch{
-					browser: info.canonical,
-					profile: store.Profile(),
-				}
-				grouped[key] = batch
-				orderedKeys = append(orderedKeys, key)
-			} else if batch.profile == "" && store.Profile() != "" {
-				batch.profile = store.Profile()
-			}
-			if store.IsDefaultProfile() {
-				batch.isDefaultProfile = true
-			}
-			seq := store.TraverseCookies(kooky.Valid, kooky.DomainHasSuffix(youtubeCookieDomain))
-			for cookieItem, err := range seq {
-				if err != nil {
-					logStoreReadError(info.canonical, store.Profile(), err)
-					continue
-				}
-				if cookieItem != nil {
-					batch.cookies = append(batch.cookies, cookieItem)
-				}
-			}
+		if info, ok := targetMap[strings.ToLower(store.Browser())]; ok {
+			addStoreCookiesToGroups(info.canonical, store, grouped, &orderedKeys)
 		}
 		_ = store.Close()
 	}
@@ -177,23 +205,35 @@ func collectBrowserCookieBatches(stores []kooky.CookieStore, targetBrowsers []st
 		if priorityCmp := cmp.Compare(leftPriority, rightPriority); priorityCmp != 0 {
 			return priorityCmp
 		}
-		if left.isDefaultProfile == right.isDefaultProfile {
-			return 0
+		if left.isDefaultProfile != right.isDefaultProfile {
+			if left.isDefaultProfile {
+				return -1
+			}
+			return 1
 		}
-		if left.isDefaultProfile {
-			return -1
+		if (left.container == "") != (right.container == "") {
+			if left.container == "" {
+				return -1
+			}
+			return 1
 		}
-		return 1
+		return 0
 	})
 
 	return batches
 }
 
 func formatBatchLabel(batch browserCookieBatch) string {
-	if batch.profile == "" {
+	switch {
+	case batch.profile == "" && batch.container == "":
 		return batch.browser
+	case batch.container == "":
+		return fmt.Sprintf("%s (%s)", batch.browser, batch.profile)
+	case batch.profile == "":
+		return fmt.Sprintf("%s (%s)", batch.browser, batch.container)
+	default:
+		return fmt.Sprintf("%s (%s / %s)", batch.browser, batch.profile, batch.container)
 	}
-	return fmt.Sprintf("%s (%s)", batch.browser, batch.profile)
 }
 
 func authenticateFromBatches(
