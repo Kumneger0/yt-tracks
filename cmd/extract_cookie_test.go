@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -20,6 +23,7 @@ const (
 	testBrowserOpera  = "opera"
 	testProfileDef    = "Default"
 	testProfileWork   = "Work"
+	testProfileMain   = "main"
 )
 
 type yieldedCookie struct {
@@ -31,6 +35,7 @@ type fakeCookieStore struct {
 	kooky.CookieStore
 	browser          string
 	profile          string
+	filePath         string
 	isDefaultProfile bool
 	items            []yieldedCookie
 	closed           bool
@@ -42,6 +47,10 @@ func (store *fakeCookieStore) Browser() string {
 
 func (store *fakeCookieStore) Profile() string {
 	return store.profile
+}
+
+func (store *fakeCookieStore) FilePath() string {
+	return store.filePath
 }
 
 func (store *fakeCookieStore) IsDefaultProfile() bool {
@@ -182,50 +191,59 @@ func TestCollectBrowserCookieBatches(t *testing.T) {
 		t.Parallel()
 
 		operaStore := &fakeCookieStore{
-			browser: testBrowserOpera,
-			profile: testProfileDef,
-			items:   []yieldedCookie{{cookie: validYTCookie("SAPISID", "opera-sid")}},
+			browser:  testBrowserOpera,
+			profile:  testProfileDef,
+			filePath: filepath.Join("config", "opera", "Default", "Cookies"),
+			items:    []yieldedCookie{{cookie: validYTCookie("SAPISID", "opera-sid")}},
 		}
 		lynxStore := &fakeCookieStore{
-			browser: "lynx",
-			profile: "",
-			items:   []yieldedCookie{{cookie: validYTCookie("SAPISID", "lynx-sid")}},
+			browser:  "lynx",
+			profile:  "",
+			filePath: filepath.Join("home", ".lynx_cookies"),
+			items:    []yieldedCookie{{cookie: validYTCookie("SAPISID", "lynx-sid")}},
 		}
 		chromeNonDefault := &fakeCookieStore{
 			browser:          "Chrome",
 			profile:          "Profile 1",
+			filePath:         filepath.Join("config", "google-chrome", "Profile 1", "Cookies"),
 			isDefaultProfile: false,
 			items:            []yieldedCookie{{cookie: validYTCookie("SAPISID", "chrome-p1")}},
 		}
 		chromeDefault := &fakeCookieStore{
 			browser:          testBrowserChrome,
 			profile:          testProfileDef,
+			filePath:         filepath.Join("config", "google-chrome", "Default", "Cookies"),
 			isDefaultProfile: true,
 			items:            []yieldedCookie{{cookie: validYTCookie("SAPISID", "chrome-def")}},
 		}
 		braveStore := &fakeCookieStore{
-			browser: testBrowserBrave,
-			profile: testProfileWork,
-			items:   []yieldedCookie{{cookie: validYTCookie("SAPISID", "brave-sid")}},
+			browser:  testBrowserBrave,
+			profile:  testProfileWork,
+			filePath: filepath.Join("config", "BraveSoftware", "Brave-Browser", "Default", "Cookies"),
+			items:    []yieldedCookie{{cookie: validYTCookie("SAPISID", "brave-sid")}},
 		}
 		chromiumStore := &fakeCookieStore{
-			browser: "chromium",
-			profile: testProfileDef,
-			items:   []yieldedCookie{{cookie: validYTCookie("SAPISID", "chromium-sid")}},
+			browser:  "chromium",
+			profile:  testProfileDef,
+			filePath: filepath.Join("config", "chromium", "Default", "Cookies"),
+			items:    []yieldedCookie{{cookie: validYTCookie("SAPISID", "chromium-sid")}},
 		}
 		edgeStore := &fakeCookieStore{
-			browser: "edge",
-			profile: testProfileDef,
-			items:   []yieldedCookie{{cookie: validYTCookie("SAPISID", "edge-sid")}},
+			browser:  "edge",
+			profile:  testProfileDef,
+			filePath: filepath.Join("config", "microsoft-edge", "Default", "Cookies"),
+			items:    []yieldedCookie{{cookie: validYTCookie("SAPISID", "edge-sid")}},
 		}
 		safariStore := &fakeCookieStore{
-			browser: "safari",
-			profile: "",
-			items:   []yieldedCookie{{cookie: validYTCookie("SAPISID", "safari-sid")}},
+			browser:  "safari",
+			profile:  "",
+			filePath: filepath.Join("Library", "Cookies", "Cookies.binarycookies"),
+			items:    []yieldedCookie{{cookie: validYTCookie("SAPISID", "safari-sid")}},
 		}
 		firefoxCookies := &fakeCookieStore{
 			browser:          "firefox",
-			profile:          "main",
+			profile:          testProfileMain,
+			filePath:         filepath.Join("firefox", "abc.main", "cookies.sqlite"),
 			isDefaultProfile: false,
 			items: []yieldedCookie{
 				{err: errors.New("corrupt row")},
@@ -234,18 +252,21 @@ func TestCollectBrowserCookieBatches(t *testing.T) {
 		}
 		firefoxSession := &fakeCookieStore{
 			browser:          "firefox",
-			profile:          "main",
+			profile:          testProfileMain,
+			filePath:         filepath.Join("firefox", "abc.main", "sessionstore-backups", "recovery.jsonlz4"),
 			isDefaultProfile: true,
 			items:            []yieldedCookie{{cookie: validYTCookie("SAPISID", "ff-sapisid")}},
 		}
 		emptyStore := &fakeCookieStore{
-			browser: "epiphany",
-			profile: "empty",
-			items:   []yieldedCookie{{cookie: validYTCookie("SAPISID", "epiphany-sid")}},
+			browser:  "epiphany",
+			profile:  "empty",
+			filePath: filepath.Join("share", "epiphany", "cookies.sqlite"),
+			items:    []yieldedCookie{{cookie: validYTCookie("SAPISID", "epiphany-sid")}},
 		}
 		nonYTStore := &fakeCookieStore{
-			browser: testBrowserBrave,
-			profile: "NoYT",
+			browser:  testBrowserBrave,
+			profile:  "NoYT",
+			filePath: filepath.Join("config", "BraveSoftware", "Brave-Browser", "Profile 2", "Cookies"),
 			items: []yieldedCookie{
 				{cookie: &kooky.Cookie{Cookie: http.Cookie{Domain: ".example.com", Name: "SAPISID", Value: "nope", Expires: time.Now().Add(time.Hour)}}},
 			},
@@ -298,6 +319,130 @@ func TestCollectBrowserCookieBatches(t *testing.T) {
 			t.Fatalf("chrome profiles were not isolated properly")
 		}
 	})
+
+	t.Run("keeps distinct profile directories with matching display name separate and merges Network/Cookies", func(t *testing.T) {
+		t.Parallel()
+
+		defaultDir := filepath.Join("config", "google-chrome", testProfileDef)
+		profileOneDir := filepath.Join("config", "google-chrome", "Profile 1")
+
+		stores := []kooky.CookieStore{
+			&fakeCookieStore{
+				browser:  testBrowserChrome,
+				profile:  testProfileWork,
+				filePath: filepath.Join(defaultDir, "Cookies"),
+				items:    []yieldedCookie{{cookie: validYTCookie("SID", "default-sid")}},
+			},
+			&fakeCookieStore{
+				browser:  testBrowserChrome,
+				profile:  testProfileWork,
+				filePath: filepath.Join(defaultDir, "Network", "Cookies"),
+				items:    []yieldedCookie{{cookie: validYTCookie("SAPISID", "default-sapisid")}},
+			},
+			&fakeCookieStore{
+				browser:  testBrowserChrome,
+				profile:  testProfileWork,
+				filePath: filepath.Join(profileOneDir, "Cookies"),
+				items:    []yieldedCookie{{cookie: validYTCookie("SAPISID", "profile1-sapisid")}},
+			},
+		}
+
+		batches := collectBrowserCookieBatches(stores, []string{testBrowserChrome})
+		if len(batches) != 2 {
+			t.Fatalf("got %d batches, want 2", len(batches))
+		}
+		if batches[0].profile != testProfileWork || batches[1].profile != testProfileWork {
+			t.Fatalf("expected both batches to retain display name %q, got %q and %q", testProfileWork, batches[0].profile, batches[1].profile)
+		}
+		if len(batches[0].cookies) != 2 || batches[0].cookies[0].Value != "default-sid" || batches[0].cookies[1].Value != "default-sapisid" {
+			t.Fatalf("expected Default/Cookies and Default/Network/Cookies to merge, got %v", batches[0].cookies)
+		}
+		if len(batches[1].cookies) != 1 || batches[1].cookies[0].Value != "profile1-sapisid" {
+			t.Fatalf("expected Profile 1 cookies to remain isolated, got %v", batches[1].cookies)
+		}
+	})
+}
+
+func TestProfileIdentity(t *testing.T) {
+	t.Parallel()
+
+	chromeDir := filepath.Join("config", "google-chrome", testProfileDef)
+	firefoxDir := filepath.Join("mozilla", "firefox", "abc.default")
+
+	cases := []struct {
+		name  string
+		store *fakeCookieStore
+		want  string
+	}{
+		{
+			name:  "chrome Cookies",
+			store: &fakeCookieStore{profile: testProfileWork, filePath: filepath.Join(chromeDir, "Cookies")},
+			want:  chromeDir,
+		},
+		{
+			name:  "chrome Network/Cookies normalizes to profile dir",
+			store: &fakeCookieStore{profile: testProfileWork, filePath: filepath.Join(chromeDir, "Network", "Cookies")},
+			want:  chromeDir,
+		},
+		{
+			name:  "firefox cookies.sqlite",
+			store: &fakeCookieStore{profile: testProfileMain, filePath: filepath.Join(firefoxDir, "cookies.sqlite")},
+			want:  firefoxDir,
+		},
+		{
+			name:  "firefox sessionstore.jsonlz4",
+			store: &fakeCookieStore{profile: testProfileMain, filePath: filepath.Join(firefoxDir, "sessionstore.jsonlz4")},
+			want:  firefoxDir,
+		},
+		{
+			name:  "firefox sessionstore-backups recovery normalizes to profile dir",
+			store: &fakeCookieStore{profile: testProfileMain, filePath: filepath.Join(firefoxDir, "sessionstore-backups", "recovery.jsonlz4")},
+			want:  firefoxDir,
+		},
+		{
+			name:  "empty file path falls back to profile display name",
+			store: &fakeCookieStore{profile: testProfileWork, filePath: "   "},
+			want:  testProfileWork,
+		},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := profileIdentity(testCase.store); got != testCase.want {
+				t.Fatalf("profileIdentity() = %q, want %q", got, testCase.want)
+			}
+		})
+	}
+}
+
+func TestIsAllNotExist(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "nil error", err: nil, want: false},
+		{name: "direct ErrNotExist", err: os.ErrNotExist, want: true},
+		{name: "wrapped ErrNotExist", err: fmt.Errorf("open cookies: %w", os.ErrNotExist), want: true},
+		{name: "joined only ErrNotExist", err: errors.Join(os.ErrNotExist, fmt.Errorf("missing: %w", os.ErrNotExist)), want: true},
+		{name: "sqlite query error", err: errors.New("no such table: moz_cookies"), want: false},
+		{name: "permission error", err: os.ErrPermission, want: false},
+		{name: "joined mixed errors", err: errors.Join(os.ErrNotExist, os.ErrPermission), want: false},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := isAllNotExist(testCase.err); got != testCase.want {
+				t.Fatalf("isAllNotExist(%v) = %v, want %v", testCase.err, got, testCase.want)
+			}
+		})
+	}
 }
 
 func TestBuildAuthJSON(t *testing.T) {
