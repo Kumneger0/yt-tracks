@@ -459,14 +459,14 @@ dev = [
 
 [[package]]
 name = "ytmusicapi"
-version = "1.12.4"
+version = "1.12.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/1a/32/f43664949ae6f56dc8cae7a66724fbc49eae192488c6acf78f9a673d351f/ytmusicapi-1.12.4.tar.gz", hash = "sha256:bb9e827aba9f9dac956583c9c9bb6de738a810721d449ab9fd4bb58457fd6d59", size = 683463, upload-time = "2026-11-17T14:55:22.618Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/47/44/9a028621df690790fe9e9dc511bfa7501439367232e6cac08d0cf5a9fcfa/ytmusicapi-1.12.5.tar.gz", hash = "sha256:b31c4b485d47915ef478e46f158dff057f28ca317861b835520e4028ccaad158", size = 687023, upload-time = "2026-12-23T16:29:59.067Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ac/36/dcd31faf354db266171a869ddc0026d568c801312f5fea790ebfb2e9bf68/ytmusicapi-1.12.4-py3-none-any.whl", hash = "sha256:6f2dd849f76850c8053cd40ecd7ae26e1195c0874463784a5203158a1ac453b0", size = 111615, upload-time = "2026-11-17T14:55:20.883Z" },
+    { url = "https://files.pythonhosted.org/packages/b3/e6/8a3cd8d47cd0825fc7232c4339b9251285051b0b89656a6db8d16b15fc0a/ytmusicapi-1.12.5-py3-none-any.whl", hash = "sha256:3a73c98667ebbf57dd3d00f3026c531e27cc4b753bf7faf7c7e69236180b60e1", size = 112612, upload-time = "2026-12-23T16:29:57.902Z" },
 ]
 
 [[package]]
