@@ -52,8 +52,13 @@ const (
 	mprisPropPlaybackStatus                  = "PlaybackStatus"
 	mprisPropVolume                          = "Volume"
 	mprisPropMetadata                        = "Metadata"
+	mprisPropShuffle                         = "Shuffle"
+	mprisPropLoopStatus                      = "LoopStatus"
 	mprisStatusPlaying                       = "Playing"
 	mprisStatusPaused                        = "Paused"
+	mprisLoopStatusNone                      = "None"
+	mprisLoopStatusTrack                     = "Track"
+	mprisLoopStatusPlaylist                  = "Playlist"
 )
 
 func formatUserError(err error) string {
@@ -1009,7 +1014,7 @@ func (m Model) handleSearchMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m Model) handlePlaybackMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case types.DBusMessage:
-		model, cmd := m.handleDbusMessage(msg.MessageType)
+		model, cmd := m.handleDbusMessage(msg)
 		m = model
 		return m, cmd
 	case types.PlayedSecondsUpdateMsg:
@@ -1102,8 +1107,8 @@ func (m Model) handleInputMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 }
 
-func (m Model) handleDbusMessage(msg types.MessageType) (Model, tea.Cmd) {
-	switch msg {
+func (m Model) handleDbusMessage(msg types.DBusMessage) (Model, tea.Cmd) {
+	switch msg.MessageType {
 	case types.NextTrack:
 		model, cmd := m.handleMusicChange(true)
 		m = model
@@ -1116,6 +1121,14 @@ func (m Model) handleDbusMessage(msg types.MessageType) (Model, tea.Cmd) {
 		model, cmd := m.HandleMusicPausePlay()
 		m = model
 		return m, cmd
+	case types.SetShuffle:
+		return m.setShuffle(msg.Shuffle)
+	case types.SetLoopStatus:
+		mode, ok := repeatModeFromMPRISLoopStatus(msg.LoopStatus)
+		if !ok {
+			return m, nil
+		}
+		return m.setRepeatMode(mode)
 	}
 	return m, nil
 }
@@ -1987,11 +2000,55 @@ func (m *Model) currentContextIndex() int {
 	return -1
 }
 
+func (r RepeatMode) toMPRISLoopStatus() string {
+	switch r {
+	case RepeatOne:
+		return mprisLoopStatusTrack
+	case RepeatAll:
+		return mprisLoopStatusPlaylist
+	default:
+		return mprisLoopStatusNone
+	}
+}
+
+func repeatModeFromMPRISLoopStatus(status string) (RepeatMode, bool) {
+	switch status {
+	case mprisLoopStatusNone:
+		return RepeatOff, true
+	case mprisLoopStatusTrack:
+		return RepeatOne, true
+	case mprisLoopStatusPlaylist:
+		return RepeatAll, true
+	default:
+		return RepeatOff, false
+	}
+}
+
+func (m *Model) setMPRISShuffle(enabled bool) {
+	if dbusErr := m.DBusConn.setProperty(mprisPropShuffle, enabled); dbusErr != nil {
+		slog.Error(dbusErr.Error())
+	}
+}
+
+func (m *Model) setMPRISLoopStatus(mode RepeatMode) {
+	if dbusErr := m.DBusConn.setProperty(mprisPropLoopStatus, mode.toMPRISLoopStatus()); dbusErr != nil {
+		slog.Error(dbusErr.Error())
+	}
+}
+
 func (m Model) toggleShuffle() (Model, tea.Cmd) {
 	if m.FocusedOn == SearchBar {
 		return m, nil
 	}
-	m.ShuffleEnabled = !m.ShuffleEnabled
+	return m.setShuffle(!m.ShuffleEnabled)
+}
+
+func (m Model) setShuffle(enabled bool) (Model, tea.Cmd) {
+	if m.ShuffleEnabled == enabled {
+		m.setMPRISShuffle(m.ShuffleEnabled)
+		return m, nil
+	}
+	m.ShuffleEnabled = enabled
 	label := "Shuffle: Off"
 	if m.ShuffleEnabled {
 		label = "Shuffle: On"
@@ -1999,6 +2056,7 @@ func (m Model) toggleShuffle() (Model, tea.Cmd) {
 	} else {
 		m.restorePlaybackContextOrder()
 	}
+	m.setMPRISShuffle(m.ShuffleEnabled)
 	return m, tea.Batch(m.SyncQueueList(), m.Alert.NewAlertCmd(bubbleup.InfoKey, label), m.persistSessionCmd())
 }
 
@@ -2006,19 +2064,35 @@ func (m Model) cycleRepeatMode() (Model, tea.Cmd) {
 	if m.FocusedOn == SearchBar {
 		return m, nil
 	}
-	m.pendingWrapContext = nil
-	var label string
+	var next RepeatMode
 	switch m.RepeatMode {
 	case RepeatOff:
-		m.RepeatMode = RepeatAll
-		label = "Repeat: All"
+		next = RepeatAll
 	case RepeatAll:
-		m.RepeatMode = RepeatOne
+		next = RepeatOne
+	default:
+		next = RepeatOff
+	}
+	return m.setRepeatMode(next)
+}
+
+func (m Model) setRepeatMode(mode RepeatMode) (Model, tea.Cmd) {
+	if m.RepeatMode == mode {
+		m.setMPRISLoopStatus(m.RepeatMode)
+		return m, nil
+	}
+	m.pendingWrapContext = nil
+	m.RepeatMode = mode
+	var label string
+	switch m.RepeatMode {
+	case RepeatAll:
+		label = "Repeat: All"
+	case RepeatOne:
 		label = "Repeat: One"
 	default:
-		m.RepeatMode = RepeatOff
 		label = "Repeat: Off"
 	}
+	m.setMPRISLoopStatus(m.RepeatMode)
 	return m, tea.Batch(m.SyncQueueList(), m.Alert.NewAlertCmd(bubbleup.InfoKey, label), m.persistSessionCmd())
 }
 

@@ -205,7 +205,7 @@ type Instance struct {
 	emitSignalFunc func(path dbus.ObjectPath, name string, values ...any) error
 }
 
-func (ins *Instance) setProperty(property string, value any) error {
+func (ins *Instance) setProperty(property string, value any) (err error) {
 	if ins == nil {
 		return nil
 	}
@@ -215,9 +215,12 @@ func (ins *Instance) setProperty(property string, value any) error {
 	if ins.Props == nil {
 		return nil
 	}
-	if dbusErr := ins.Props.Set(mprisPlayerInterface, property, dbus.MakeVariant(value)); dbusErr != nil {
-		return fmt.Errorf("mpris set %s: %w", property, dbusErr)
-	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("mpris set %s: %v", property, r)
+		}
+	}()
+	ins.Props.SetMust(mprisPlayerInterface, property, value)
 	return nil
 }
 
@@ -236,6 +239,8 @@ func (ins *Instance) emitSignal(path dbus.ObjectPath, name string, values ...any
 
 func (m Model) Init() tea.Cmd {
 	m.applyPlayerVolume()
+	m.setMPRISShuffle(m.ShuffleEnabled)
+	m.setMPRISLoopStatus(m.RepeatMode)
 	if m.StartInLofiMode {
 		stationQuery := m.InitialLofiStation
 		exactMatch := m.InitialLofiStationExact

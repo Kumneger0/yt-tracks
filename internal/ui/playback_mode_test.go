@@ -550,6 +550,88 @@ func TestShuffle_PreservesPendingContextPositionForQueuedTrack(t *testing.T) {
 	}
 }
 
+func TestMPRIS_ShuffleAndLoopStatusSync(t *testing.T) {
+	t.Parallel()
+
+	var propWrites []recordedDBusProp
+	model := newTestModel()
+	model.FocusedOn = Player
+	model.shuffleFunc = reverseShuffle
+	model.ShuffleEnabled = true
+	model.RepeatMode = RepeatAll
+	model.DBusConn = &Instance{
+		setPropFunc: func(iface, property string, value any) error {
+			propWrites = append(propWrites, recordedDBusProp{iface: iface, property: property, value: value})
+			return nil
+		},
+	}
+
+	_ = model.Init()
+
+	var sawInitShuffle, sawInitLoop bool
+	for _, w := range propWrites {
+		if w.property == mprisPropShuffle && w.value == true {
+			sawInitShuffle = true
+		}
+		if w.property == mprisPropLoopStatus && w.value == mprisLoopStatusPlaylist {
+			sawInitLoop = true
+		}
+	}
+	if !sawInitShuffle || !sawInitLoop {
+		t.Fatalf("Init() did not sync initial Shuffle/LoopStatus to MPRIS: %+v", propWrites)
+	}
+
+	// Reset and test keyboard toggles push to MPRIS.
+	propWrites = nil
+	model.SetPlaybackContext(modeTestTracks("a", "b", "c"), "Mix", 0)
+	model.SelectedTrack = &SelectedTrack{PlaylistTrackObject: *model.PlaybackContext[0]}
+
+	model, _ = pressKey(t, model, "s")
+	if model.ShuffleEnabled {
+		t.Fatal("expected shuffle disabled after pressing s")
+	}
+	model, _ = pressKey(t, model, "r")
+	if model.RepeatMode != RepeatOne {
+		t.Fatalf("RepeatMode = %v, want RepeatOne", model.RepeatMode)
+	}
+
+	var sawShuffleOff, sawLoopTrack bool
+	for _, w := range propWrites {
+		if w.property == mprisPropShuffle && w.value == false {
+			sawShuffleOff = true
+		}
+		if w.property == mprisPropLoopStatus && w.value == mprisLoopStatusTrack {
+			sawLoopTrack = true
+		}
+	}
+	if !sawShuffleOff || !sawLoopTrack {
+		t.Fatalf("keyboard toggles did not sync Shuffle/LoopStatus to MPRIS: %+v", propWrites)
+	}
+
+	// Incoming MPRIS updates should apply even while SearchBar is focused.
+	model.FocusedOn = SearchBar
+	updated, _ := model.Update(types.DBusMessage{MessageType: types.SetShuffle, Shuffle: true})
+	model = updated.(Model)
+	if !model.ShuffleEnabled {
+		t.Fatal("expected ShuffleEnabled = true after MPRIS SetShuffle")
+	}
+	if got, want := contextIDs(model.PlaybackContext), []string{"a", "c", "b"}; !slices.Equal(got, want) {
+		t.Fatalf("PlaybackContext after MPRIS SetShuffle = %v, want %v", got, want)
+	}
+
+	updated, _ = model.Update(types.DBusMessage{MessageType: types.SetLoopStatus, LoopStatus: mprisLoopStatusNone})
+	model = updated.(Model)
+	if model.RepeatMode != RepeatOff {
+		t.Fatalf("RepeatMode after MPRIS SetLoopStatus(None) = %v, want RepeatOff", model.RepeatMode)
+	}
+
+	updated, _ = model.Update(types.DBusMessage{MessageType: types.SetLoopStatus, LoopStatus: mprisLoopStatusPlaylist})
+	model = updated.(Model)
+	if model.RepeatMode != RepeatAll {
+		t.Fatalf("RepeatMode after MPRIS SetLoopStatus(Playlist) = %v, want RepeatAll", model.RepeatMode)
+	}
+}
+
 func containsAny(haystack string, needles ...string) bool {
 	for _, needle := range needles {
 		if strings.Contains(haystack, needle) {
