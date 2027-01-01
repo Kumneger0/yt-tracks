@@ -1404,6 +1404,45 @@ func TestUpdate_LyricsCancelOnExitLyricsMode(t *testing.T) {
 	}
 }
 
+func TestUpdate_CtrlL_RestoresPreviousViewMode(t *testing.T) {
+	t.Parallel()
+
+	for _, startMode := range []MainViewMode{HomePageMode, SearchResultMode, NormalMode} {
+		t.Run(string(startMode), func(t *testing.T) {
+			t.Parallel()
+
+			model := newTestModel()
+			model.MainViewMode = startMode
+			if startMode == HomePageMode {
+				model.HomePageViewMode = HomePageContentView
+			}
+
+			// Open lyrics with ctrl+l.
+			res, _ := model.Update(tea.KeyMsg{Type: tea.KeyCtrlL})
+			opened := res.(Model)
+			if opened.MainViewMode != LyricsMode {
+				t.Fatalf("after opening lyrics: MainViewMode = %v, want %v", opened.MainViewMode, LyricsMode)
+			}
+
+			// Simulate a track change refreshing lyrics while already in LyricsMode.
+			refreshed, _ := opened.getMusicLyrics()
+			if refreshed.MainViewMode != LyricsMode {
+				t.Fatalf("after refreshing lyrics: MainViewMode = %v, want %v", refreshed.MainViewMode, LyricsMode)
+			}
+
+			// Close lyrics with ctrl+l; should return to original view mode.
+			res, _ = refreshed.Update(tea.KeyMsg{Type: tea.KeyCtrlL})
+			closed := res.(Model)
+			if closed.MainViewMode != startMode {
+				t.Fatalf("after closing lyrics: MainViewMode = %v, want %v", closed.MainViewMode, startMode)
+			}
+			if startMode == HomePageMode && closed.HomePageViewMode != HomePageContentView {
+				t.Fatalf("HomePageViewMode = %v, want %v", closed.HomePageViewMode, HomePageContentView)
+			}
+		})
+	}
+}
+
 func TestUpdate_LyricsMsg_PreservesCurrentViewMode(t *testing.T) {
 	model := newTestModel()
 	model.MainViewMode = NormalMode
