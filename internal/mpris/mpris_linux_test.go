@@ -93,3 +93,19 @@ func TestGetPlayer_LoopStatusProperty(t *testing.T) {
 		}
 	}
 }
+
+func TestGetPlayer_CallbacksNonBlockingWhenChannelFull(t *testing.T) {
+	t.Parallel()
+
+	msgChan := make(chan types.DBusMessage, 1)
+	msgChan <- types.DBusMessage{MessageType: types.PlayPause}
+
+	props := getPlayer(msgChan)
+
+	if err := props["Shuffle"].Callback(&prop.Change{Value: true}); err == nil {
+		t.Fatal("expected D-Bus error when Shuffle callback sends to full channel")
+	}
+	if err := props["LoopStatus"].Callback(&prop.Change{Value: "Playlist"}); err == nil {
+		t.Fatal("expected D-Bus error when LoopStatus callback sends to full channel")
+	}
+}

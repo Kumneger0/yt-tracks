@@ -22,6 +22,18 @@ func newProp(value any) *prop.Prop {
 	}
 }
 
+func sendDBusMessage(messageChan chan<- types.DBusMessage, msg types.DBusMessage) *dbus.Error {
+	if messageChan == nil {
+		return nil
+	}
+	select {
+	case messageChan <- msg:
+		return nil
+	default:
+		return dbus.MakeFailedError(errors.New("mpris message queue full"))
+	}
+}
+
 func getPlayer(messageChan chan<- types.DBusMessage) map[string]*prop.Prop {
 	return map[string]*prop.Prop{
 		"PlaybackStatus": newProp("paused"),
@@ -39,13 +51,10 @@ func getPlayer(messageChan chan<- types.DBusMessage) map[string]*prop.Prop {
 				default:
 					return prop.ErrInvalidArg
 				}
-				if messageChan != nil {
-					messageChan <- types.DBusMessage{
-						MessageType: types.SetLoopStatus,
-						LoopStatus:  status,
-					}
-				}
-				return nil
+				return sendDBusMessage(messageChan, types.DBusMessage{
+					MessageType: types.SetLoopStatus,
+					LoopStatus:  status,
+				})
 			},
 		},
 		"Rate": newProp(1.0),
@@ -58,13 +67,10 @@ func getPlayer(messageChan chan<- types.DBusMessage) map[string]*prop.Prop {
 				if !ok {
 					return prop.ErrInvalidArg
 				}
-				if messageChan != nil {
-					messageChan <- types.DBusMessage{
-						MessageType: types.SetShuffle,
-						Shuffle:     enabled,
-					}
-				}
-				return nil
+				return sendDBusMessage(messageChan, types.DBusMessage{
+					MessageType: types.SetShuffle,
+					Shuffle:     enabled,
+				})
 			},
 		},
 		"Metadata": newProp(map[string]any{}),
