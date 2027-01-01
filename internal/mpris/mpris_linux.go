@@ -22,12 +22,53 @@ func newProp(value any) *prop.Prop {
 	}
 }
 
-func getPlayer() map[string]*prop.Prop {
+func getPlayer(messageChan chan<- types.DBusMessage) map[string]*prop.Prop {
 	return map[string]*prop.Prop{
 		"PlaybackStatus": newProp("paused"),
-		"Rate":           newProp(1.0),
-		"Metadata":       newProp(map[string]any{}),
-		"Volume":         newProp(float64(100)),
+		"LoopStatus": {
+			Value:    "None",
+			Writable: true,
+			Emit:     prop.EmitTrue,
+			Callback: func(c *prop.Change) *dbus.Error {
+				status, ok := c.Value.(string)
+				if !ok {
+					return prop.ErrInvalidArg
+				}
+				switch status {
+				case "None", "Track", "Playlist":
+				default:
+					return prop.ErrInvalidArg
+				}
+				if messageChan != nil {
+					messageChan <- types.DBusMessage{
+						MessageType: types.SetLoopStatus,
+						LoopStatus:  status,
+					}
+				}
+				return nil
+			},
+		},
+		"Rate": newProp(1.0),
+		"Shuffle": {
+			Value:    false,
+			Writable: true,
+			Emit:     prop.EmitTrue,
+			Callback: func(c *prop.Change) *dbus.Error {
+				enabled, ok := c.Value.(bool)
+				if !ok {
+					return prop.ErrInvalidArg
+				}
+				if messageChan != nil {
+					messageChan <- types.DBusMessage{
+						MessageType: types.SetShuffle,
+						Shuffle:     enabled,
+					}
+				}
+				return nil
+			},
+		},
+		"Metadata": newProp(map[string]any{}),
+		"Volume":   newProp(float64(100)),
 		"Position": {
 			Value:    int64(0),
 			Writable: true,
@@ -116,20 +157,20 @@ func GetDbusInstance() (*ui.Instance, *chan types.DBusMessage, error) {
 		Conn: conn,
 	}
 
+	messageChan := make(chan types.DBusMessage, 10)
+
 	ins.Props, err = prop.Export(
 		conn,
 		"/org/mpris/MediaPlayer2",
 		map[string]map[string]*prop.Prop{
 			"org.mpris.MediaPlayer2":        mediaPlayer2,
-			"org.mpris.MediaPlayer2.Player": getPlayer(),
+			"org.mpris.MediaPlayer2.Player": getPlayer(messageChan),
 		},
 	)
 	if err != nil {
 		slog.Error(err.Error())
 		return nil, nil, err
 	}
-
-	messageChan := make(chan types.DBusMessage, 10)
 
 	mp2 := &MediaPlayer2{
 		Props:       ins.Props,

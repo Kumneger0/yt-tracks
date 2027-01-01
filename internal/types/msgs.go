@@ -43,10 +43,14 @@ const (
 	NextTrack     MessageType = "nextTrack"
 	PreviousTrack MessageType = "previousTrack"
 	PlayPause     MessageType = "playPause"
+	SetShuffle    MessageType = "setShuffle"
+	SetLoopStatus MessageType = "setLoopStatus"
 )
 
 type DBusMessage struct {
 	MessageType
+	Shuffle    bool
+	LoopStatus string
 }
 
 type SearchingMsg struct{}
