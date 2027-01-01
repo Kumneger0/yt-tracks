@@ -1314,12 +1314,7 @@ func (m Model) handleActionKey(key string) (Model, tea.Cmd) {
 	case "s":
 		return m.toggleShuffle()
 	case "ctrl+l":
-		if m.MainViewMode == LyricsMode {
-			m.MainViewMode = NormalMode
-			m.cancelLyrics()
-			return m, nil
-		}
-		return m.getMusicLyrics()
+		return m.toggleLyricsMode()
 	case "l":
 		return m.handleLikeTrack()
 	case " ":
@@ -1655,8 +1650,25 @@ func (m *Model) cancelLyrics() {
 	}
 }
 
+func (m Model) toggleLyricsMode() (Model, tea.Cmd) {
+	if m.MainViewMode == LyricsMode {
+		returnMode := m.lyricsReturnMode
+		if returnMode == "" || returnMode == LyricsMode {
+			returnMode = NormalMode
+		}
+		m.MainViewMode = returnMode
+		m.lyricsReturnMode = ""
+		m.cancelLyrics()
+		return m, nil
+	}
+	return m.getMusicLyrics()
+}
+
 func (m Model) getMusicLyrics() (Model, tea.Cmd) {
 	m.cancelLyrics()
+	if m.MainViewMode != LyricsMode {
+		m.lyricsReturnMode = m.MainViewMode
+	}
 	m.MainViewMode = LyricsMode
 	m.FocusedOn = MainView
 	if m.SelectedTrack == nil || m.SelectedTrack.Track == nil {

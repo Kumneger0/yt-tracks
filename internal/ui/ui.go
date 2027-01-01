@@ -125,6 +125,7 @@ type Model struct {
 	LyricsView            viewport.Model
 	FocusedOn             FocusedOn
 	MainViewMode
+	lyricsReturnMode         MainViewMode
 	PlayerProcess            *types.Player
 	playbackCancel           context.CancelFunc
 	playbackGen              uint64
