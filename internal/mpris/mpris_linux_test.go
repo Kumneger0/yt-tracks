@@ -109,3 +109,34 @@ func TestGetPlayer_CallbacksNonBlockingWhenChannelFull(t *testing.T) {
 		t.Fatal("expected D-Bus error when LoopStatus callback sends to full channel")
 	}
 }
+
+func TestMediaPlayer2_PlayAndPause(t *testing.T) {
+	t.Parallel()
+
+	msgChan := make(chan types.DBusMessage, 2)
+	mp2 := &MediaPlayer2{messageChan: &msgChan}
+
+	if err := mp2.Pause(); err != nil {
+		t.Fatalf("Pause() returned unexpected error: %v", err)
+	}
+	if msg := <-msgChan; msg.MessageType != types.Pause {
+		t.Fatalf("Pause() sent %+v, want Pause", msg)
+	}
+
+	if err := mp2.Play(); err != nil {
+		t.Fatalf("Play() returned unexpected error: %v", err)
+	}
+	if msg := <-msgChan; msg.MessageType != types.Play {
+		t.Fatalf("Play() sent %+v, want Play", msg)
+	}
+
+	// Fill channel and confirm Pause/Play do not block and return D-Bus errors.
+	msgChan <- types.DBusMessage{MessageType: types.PlayPause}
+	msgChan <- types.DBusMessage{MessageType: types.PlayPause}
+	if err := mp2.Pause(); err == nil {
+		t.Fatal("expected D-Bus error when Pause() sends to full channel")
+	}
+	if err := mp2.Play(); err == nil {
+		t.Fatal("expected D-Bus error when Play() sends to full channel")
+	}
+}

@@ -1121,6 +1121,10 @@ func (m Model) handleDbusMessage(msg types.DBusMessage) (Model, tea.Cmd) {
 		model, cmd := m.HandleMusicPausePlay()
 		m = model
 		return m, cmd
+	case types.Play:
+		return m.HandleMusicPlay()
+	case types.Pause:
+		return m.HandleMusicPause()
 	case types.SetShuffle:
 		return m.setShuffle(msg.Shuffle)
 	case types.SetLoopStatus:
@@ -2546,6 +2550,58 @@ func (m *Model) recordPlaybackHistoryCmd() tea.Cmd {
 		}
 		return nil
 	}
+}
+
+func (m Model) HandleMusicPause() (Model, tea.Cmd) {
+	if m.PlayerProcess != nil && m.PlayerProcess.HasControls() {
+		if m.PlayerProcess.IsPlaying() {
+			m.PlayerProcess.Pause()
+		}
+		m.isPaused = true
+		m.setMPRISPlaybackStatus(mprisStatusPaused)
+		return m, nil
+	}
+	if m.SelectedTrack == nil {
+		return m, nil
+	}
+	if m.playbackPending {
+		m.isPaused = true
+		if m.pendingPausedState != nil {
+			m.pendingPausedState.Store(true)
+		}
+		m.setMPRISPlaybackStatus(mprisStatusPaused)
+		return m, nil
+	}
+	return m, nil
+}
+
+func (m Model) HandleMusicPlay() (Model, tea.Cmd) {
+	if m.PlayerProcess != nil && m.PlayerProcess.HasControls() {
+		if !m.PlayerProcess.IsPlaying() {
+			m.PlayerProcess.Play()
+			m.isPaused = false
+			m.setMPRISPlaybackStatus(mprisStatusPlaying)
+			return m, m.recordPlaybackHistoryCmd()
+		}
+		m.isPaused = false
+		m.setMPRISPlaybackStatus(mprisStatusPlaying)
+		return m, nil
+	}
+	if m.SelectedTrack == nil {
+		return m, nil
+	}
+	if m.playbackPending {
+		m.isPaused = false
+		if m.pendingPausedState != nil {
+			m.pendingPausedState.Store(false)
+		}
+		m.setMPRISPlaybackStatus(mprisStatusPlaying)
+		return m, nil
+	}
+	if m.PlayerProcess == nil && m.CoreDepsPath != nil {
+		return m.resumeStoppedTrack()
+	}
+	return m, nil
 }
 
 func (m Model) HandleMusicPausePlay() (Model, tea.Cmd) {

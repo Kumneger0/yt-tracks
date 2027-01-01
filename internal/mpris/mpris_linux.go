@@ -36,7 +36,7 @@ func sendDBusMessage(messageChan chan<- types.DBusMessage, msg types.DBusMessage
 
 func getPlayer(messageChan chan<- types.DBusMessage) map[string]*prop.Prop {
 	return map[string]*prop.Prop{
-		"PlaybackStatus": newProp("paused"),
+		"PlaybackStatus": newProp("Paused"),
 		"LoopStatus": {
 			Value:    "None",
 			Writable: true,
@@ -112,32 +112,40 @@ type MediaPlayer2 struct {
 	messageChan *chan types.DBusMessage
 }
 
+func (m *MediaPlayer2) send(msg types.DBusMessage) *dbus.Error {
+	if m.messageChan == nil {
+		return nil
+	}
+	return sendDBusMessage(*m.messageChan, msg)
+}
+
 func (m *MediaPlayer2) Pause() *dbus.Error {
-	return nil
+	return m.send(types.DBusMessage{
+		MessageType: types.Pause,
+	})
 }
 func (m *MediaPlayer2) Next() *dbus.Error {
-	*m.messageChan <- types.DBusMessage{
+	return m.send(types.DBusMessage{
 		MessageType: types.NextTrack,
-	}
-	return nil
+	})
 }
 
 func (m *MediaPlayer2) Previous() *dbus.Error {
-	*m.messageChan <- types.DBusMessage{
+	return m.send(types.DBusMessage{
 		MessageType: types.PreviousTrack,
-	}
-	return nil
+	})
 }
 
 func (m *MediaPlayer2) Play() *dbus.Error {
-	return nil
+	return m.send(types.DBusMessage{
+		MessageType: types.Play,
+	})
 }
 
 func (m *MediaPlayer2) PlayPause() *dbus.Error {
-	*m.messageChan <- types.DBusMessage{
+	return m.send(types.DBusMessage{
 		MessageType: types.PlayPause,
-	}
-	return nil
+	})
 }
 
 func GetDbusInstance() (*ui.Instance, *chan types.DBusMessage, error) {

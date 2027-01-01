@@ -43,6 +43,8 @@ const (
 	NextTrack     MessageType = "nextTrack"
 	PreviousTrack MessageType = "previousTrack"
 	PlayPause     MessageType = "playPause"
+	Play          MessageType = "play"
+	Pause         MessageType = "pause"
 	SetShuffle    MessageType = "setShuffle"
 	SetLoopStatus MessageType = "setLoopStatus"
 )
