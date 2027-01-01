@@ -632,6 +632,63 @@ func TestMPRIS_ShuffleAndLoopStatusSync(t *testing.T) {
 	}
 }
 
+func TestMPRIS_ExplicitPlayAndPauseIdempotent(t *testing.T) {
+	t.Parallel()
+
+	playing := true
+	pauseCalls := 0
+	playCalls := 0
+	var statuses []string
+
+	model := newTestModel()
+	model.SelectedTrack = &SelectedTrack{PlaylistTrackObject: *modeTestTrack("a")}
+	model.PlayerProcess = &types.Player{
+		IsPlayingFunc: func() bool { return playing },
+		PauseFunc: func() {
+			playing = false
+			pauseCalls++
+		},
+		PlayFunc: func() {
+			playing = true
+			playCalls++
+		},
+	}
+	model.DBusConn = &Instance{
+		setPropFunc: func(_, property string, value any) error {
+			if property == mprisPropPlaybackStatus {
+				statuses = append(statuses, value.(string))
+			}
+			return nil
+		},
+	}
+
+	// Explicit Pause pauses once; second Pause is idempotent.
+	updated, _ := model.Update(types.DBusMessage{MessageType: types.Pause})
+	model = updated.(Model)
+	updated, _ = model.Update(types.DBusMessage{MessageType: types.Pause})
+	model = updated.(Model)
+
+	if playing || !model.isPaused || pauseCalls != 1 {
+		t.Fatalf("after 2x Pause: playing=%v isPaused=%v pauseCalls=%d, want false/true/1", playing, model.isPaused, pauseCalls)
+	}
+	if len(statuses) == 0 || statuses[len(statuses)-1] != mprisStatusPaused {
+		t.Fatalf("MPRIS statuses after Pause = %v, want last %q", statuses, mprisStatusPaused)
+	}
+
+	// Explicit Play resumes once; second Play is idempotent.
+	updated, _ = model.Update(types.DBusMessage{MessageType: types.Play})
+	model = updated.(Model)
+	updated, _ = model.Update(types.DBusMessage{MessageType: types.Play})
+	model = updated.(Model)
+
+	if !playing || model.isPaused || playCalls != 1 {
+		t.Fatalf("after 2x Play: playing=%v isPaused=%v playCalls=%d, want true/false/1", playing, model.isPaused, playCalls)
+	}
+	if statuses[len(statuses)-1] != mprisStatusPlaying {
+		t.Fatalf("MPRIS statuses after Play = %v, want last %q", statuses, mprisStatusPlaying)
+	}
+}
+
 func containsAny(haystack string, needles ...string) bool {
 	for _, needle := range needles {
 		if strings.Contains(haystack, needle) {
